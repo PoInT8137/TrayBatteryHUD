@@ -34,6 +34,7 @@ public partial class SettingsWindow : Window
         HideFullscreenCheck.IsChecked = cfg.HideInFullscreen;
         ShowOfflineRadioCheck.IsChecked = cfg.ShowOfflineRadioDevices;
         AutostartCheck.IsChecked = AutostartService.IsEnabled();
+        CheckUpdatesCheck.IsChecked = cfg.CheckUpdatesOnStartup;
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
@@ -54,6 +55,7 @@ public partial class SettingsWindow : Window
 
         cfg.HideInFullscreen = HideFullscreenCheck.IsChecked == true;
         cfg.ShowOfflineRadioDevices = ShowOfflineRadioCheck.IsChecked == true;
+        cfg.CheckUpdatesOnStartup = CheckUpdatesCheck.IsChecked == true;
 
         bool autostart = AutostartCheck.IsChecked == true;
         cfg.AutostartEnabled = autostart;
@@ -62,6 +64,45 @@ public partial class SettingsWindow : Window
         _configService.Save();
         SettingsSaved?.Invoke(this, EventArgs.Empty);
         Close();
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = "Проверка...";
+        try
+        {
+            var info = await UpdateService.CheckForUpdateAsync();
+            if (info == null)
+            {
+                System.Windows.MessageBox.Show(
+                    $"У вас установлена актуальная версия ({UpdateService.CurrentVersion}).",
+                    "Обновления",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            var ans = System.Windows.MessageBox.Show(
+                $"Доступна новая версия {info.LatestVersion} (текущая {UpdateService.CurrentVersion}).\n\nСкачать и установить сейчас?",
+                "Доступно обновление TrayBatteryHUD",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (ans == MessageBoxResult.Yes)
+            {
+                CheckUpdateBtn.Content = "Скачивание...";
+                if (await UpdateService.DownloadAndInstallAsync(info))
+                    System.Windows.Application.Current.Shutdown();
+                else
+                    System.Windows.MessageBox.Show("Не удалось скачать обновление.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            CheckUpdateBtn.Content = "Проверить обновления";
+            CheckUpdateBtn.IsEnabled = true;
+        }
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)

@@ -18,6 +18,7 @@ public sealed class AppConfig
     public bool HideInFullscreen { get; set; } = true;
     public bool ShowOfflineRadioDevices { get; set; } = false;
     public bool AutostartEnabled { get; set; } = false;
+    public bool CheckUpdatesOnStartup { get; set; } = true;
     public bool IsCapsuleVisible { get; set; } = true;
     public Dictionary<string, string> CustomNames { get; set; } = new();
     public HashSet<string> HiddenDeviceIds { get; set; } = new();

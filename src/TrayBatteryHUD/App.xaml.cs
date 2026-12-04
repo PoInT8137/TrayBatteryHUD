@@ -94,6 +94,13 @@ public partial class App : System.Windows.Application
 
             UpdateVisibilityAndZOrder();
             Log("Startup complete.");
+
+            if (_configService.Current.CheckUpdatesOnStartup)
+            {
+                _ = Task.Delay(5000).ContinueWith(_ =>
+                    Dispatcher.InvokeAsync(() => CheckForUpdatesAsync(silent: true)),
+                    TaskScheduler.Default);
+            }
         }
         catch (Exception ex)
         {
@@ -115,6 +122,7 @@ public partial class App : System.Windows.Application
         menu.Items.Add(dockMenu);
 
         menu.Items.Add("Настройки...", null, (_, _) => OpenSettings());
+        menu.Items.Add("Проверить обновления...", null, async (_, _) => await CheckForUpdatesAsync(silent: false));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => Shutdown());
 
@@ -197,6 +205,45 @@ public partial class App : System.Windows.Application
         };
         _settingsWindow.Show();
         _settingsWindow.Activate();
+    }
+
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        var info = await UpdateService.CheckForUpdateAsync();
+        if (info == null)
+        {
+            if (!silent)
+            {
+                System.Windows.MessageBox.Show(
+                    $"У вас установлена актуальная версия ({UpdateService.CurrentVersion}).",
+                    "TrayBatteryHUD",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            return;
+        }
+
+        var ans = System.Windows.MessageBox.Show(
+            $"Доступна новая версия TrayBatteryHUD {info.LatestVersion} (у вас {UpdateService.CurrentVersion}).\n\nСкачать и установить обновление автоматически?",
+            "Доступно обновление",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (ans == MessageBoxResult.Yes)
+        {
+            if (await UpdateService.DownloadAndInstallAsync(info))
+            {
+                Shutdown();
+            }
+            else if (!silent)
+            {
+                System.Windows.MessageBox.Show(
+                    "Не удалось скачать обновление. Попробуйте позже.",
+                    "Ошибка обновления",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
     }
 
     private void UpdateVisibilityAndZOrder()
