@@ -1,0 +1,134 @@
+<Window x:Class="TrayBatteryHUD.Views.FlyoutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        Width="310"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        Deactivated="Window_Deactivated">
+
+    <Border CornerRadius="12"
+            Padding="14"
+            BorderThickness="1"
+            Background="{Binding FlyoutSurfaceBrush}"
+            BorderBrush="{Binding BorderBrush}">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.32" Color="Black" />
+        </Border.Effect>
+
+        <StackPanel>
+            <Grid Margin="0,0,0,10">
+                <TextBlock Text="Заряд устройств"
+                           FontFamily="Segoe UI Variable, Segoe UI"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Foreground="{Binding PrimaryTextBrush}"
+                           VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="&#xE72C;"
+                            ToolTip="Обновить"
+                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                            FontSize="13"
+                            Width="28" Height="28"
+                            Margin="0,0,4,0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Foreground="{Binding PrimaryTextBrush}"
+                            Cursor="Hand"
+                            Click="Refresh_Click" />
+                    <Button Content="&#xE713;"
+                            ToolTip="Настройки"
+                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                            FontSize="13"
+                            Width="28" Height="28"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Foreground="{Binding PrimaryTextBrush}"
+                            Cursor="Hand"
+                            Click="Settings_Click" />
+                </StackPanel>
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Devices}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border CornerRadius="10"
+                                Padding="10,8"
+                                Margin="0,0,0,6"
+                                Background="{Binding DataContext.CardBrush, RelativeSource={RelativeSource AncestorType=Window}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Text="{Binding IconGlyph}"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="18"
+                                           Foreground="{Binding AccentBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0" />
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontFamily="Segoe UI Variable, Segoe UI"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               Foreground="{Binding DataContext.PrimaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <ProgressBar Value="{Binding PercentValue, Mode=OneWay}"
+                                                 Maximum="100"
+                                                 Height="3"
+                                                 Margin="0,4,0,3"
+                                                 BorderThickness="0"
+                                                 Foreground="{Binding BarBrush}"
+                                                 Background="{Binding DataContext.TrackBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    <TextBlock Text="{Binding ConnectionText}"
+                                               FontFamily="Segoe UI Variable, Segoe UI"
+                                               FontSize="11"
+                                               Foreground="{Binding DataContext.SecondaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    <TextBlock Text="{Binding UpdatedText}"
+                                               FontFamily="Segoe UI Variable, Segoe UI"
+                                               FontSize="10.5"
+                                               Foreground="{Binding DataContext.SecondaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="2"
+                                           Text="{Binding PercentText}"
+                                           FontFamily="Segoe UI Variable, Segoe UI"
+                                           FontSize="15"
+                                           FontWeight="Bold"
+                                           Foreground="{Binding AccentBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="8,0,0,0" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock Text="Беспроводные устройства не найдены. Убедитесь, что Bluetooth или радио-донгл активны."
+                       TextWrapping="Wrap"
+                       FontFamily="Segoe UI Variable, Segoe UI"
+                       FontSize="12"
+                       Foreground="{Binding SecondaryTextBrush}"
+                       Margin="2,6,2,4">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
+    </Border>
+</Window>

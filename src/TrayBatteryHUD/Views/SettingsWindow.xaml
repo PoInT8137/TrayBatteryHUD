@@ -1,0 +1,47 @@
+<Window x:Class="TrayBatteryHUD.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Настройки TrayBatteryHUD"
+        Width="420"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Background="#1E1E22"
+        Foreground="#F4F4F5">
+
+    <StackPanel Margin="18">
+        <TextBlock Text="Позиция плашки" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6" />
+        <ComboBox x:Name="DockModeCombo" Margin="0,0,0,12" Padding="8,5">
+            <ComboBoxItem Content="Над системным треем" Tag="AboveTray" />
+            <ComboBoxItem Content="Слева от системного трея" Tag="LeftOfTray" />
+            <ComboBoxItem Content="Свободно (перетаскивание мышью)" Tag="Custom" />
+        </ComboBox>
+
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="120" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Интервал обновления (сек):" VerticalAlignment="Center" />
+            <TextBox x:Name="PollIntervalBox" Grid.Column="1" Padding="6,4" Background="#2A2A30" Foreground="#F4F4F5" BorderBrush="#3F3F46" />
+        </Grid>
+
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="120" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Порог низкого заряда (%):" VerticalAlignment="Center" />
+            <TextBox x:Name="LowThresholdBox" Grid.Column="1" Padding="6,4" Background="#2A2A30" Foreground="#F4F4F5" BorderBrush="#3F3F46" />
+        </Grid>
+
+        <CheckBox x:Name="HideFullscreenCheck" Content="Скрывать плашку в полноэкранных играх/видео" Foreground="#F4F4F5" Margin="0,0,0,8" />
+        <CheckBox x:Name="ShowOfflineRadioCheck" Content="Показывать спящие 2.4 ГГц радио-устройства" Foreground="#F4F4F5" Margin="0,0,0,8" />
+        <CheckBox x:Name="AutostartCheck" Content="Запускать автоматически вместе с Windows" Foreground="#F4F4F5" Margin="0,0,0,16" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Отмена" Width="90" Padding="8,6" Margin="0,0,8,0" Click="Cancel_Click" />
+            <Button Content="Сохранить" Width="105" Padding="8,6" Background="#2563EB" Foreground="White" BorderThickness="0" Click="Save_Click" />
+        </StackPanel>
+    </StackPanel>
+</Window>
