@@ -41,9 +41,10 @@ public sealed class PnPBatteryProvider : IBatteryProvider
                           ?? GetStringProperty(devInst, NativeMethods.DEVPKEY_Device_DeviceDesc)
                           ?? id;
 
-            // Исключаем проводные ИБП и системные батареи, если вдруг попали
+            // Исключаем проводные ИБП и системные батареи
             if (rawName.Contains("UPS", StringComparison.OrdinalIgnoreCase) ||
                 rawName.Contains("ИБП", StringComparison.OrdinalIgnoreCase) ||
+                rawName.Contains("Battery", StringComparison.OrdinalIgnoreCase) && id.StartsWith("ACPI\\", StringComparison.OrdinalIgnoreCase) ||
                 rawName.Contains("Microsoft ACPI", StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -81,14 +82,13 @@ public sealed class PnPBatteryProvider : IBatteryProvider
         if (instanceId.StartsWith("ACPI\\", StringComparison.OrdinalIgnoreCase) ||
             instanceId.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase) ||
             instanceId.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase) ||
-            instanceId.StartsWith("HID\\VID_0D9F", StringComparison.OrdinalIgnoreCase))
+            instanceId.StartsWith("SWD\\PRINTENUM", StringComparison.OrdinalIgnoreCase) ||
+            instanceId.StartsWith("HID\\VID_0D9F", StringComparison.OrdinalIgnoreCase) || // Powercom UPS
+            instanceId.StartsWith("HID\\VID_051D", StringComparison.OrdinalIgnoreCase) || // APC UPS
+            instanceId.StartsWith("HID\\VID_0764", StringComparison.OrdinalIgnoreCase))   // CyberPower UPS
             return false;
 
-        return instanceId.StartsWith("BTHENUM\\", StringComparison.OrdinalIgnoreCase) ||
-               instanceId.StartsWith("BTHLE\\", StringComparison.OrdinalIgnoreCase) ||
-               instanceId.StartsWith("BTHLEDevice\\", StringComparison.OrdinalIgnoreCase) ||
-               instanceId.StartsWith("BTH\\", StringComparison.OrdinalIgnoreCase) ||
-               instanceId.StartsWith("HID\\", StringComparison.OrdinalIgnoreCase);
+        return true;
     }
 
     private static byte? GetByteProperty(uint devInst, NativeMethods.DEVPROPKEY key)

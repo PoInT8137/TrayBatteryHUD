@@ -11,6 +11,7 @@ public sealed class BatteryAggregatorService
         _providers =
         [
             new PnPBatteryProvider(),
+            new AepBatteryProvider(),
             new HidRadioBatteryProvider(),
             new XInputBatteryProvider()
         ];
