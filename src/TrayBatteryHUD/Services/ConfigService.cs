@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TrayBatteryHUD.Models;
 
 namespace TrayBatteryHUD.Services;
@@ -8,7 +9,8 @@ public sealed class ConfigService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        WriteIndented = true
+        WriteIndented = true,
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
     };
 
     private readonly string _configPath;
@@ -47,12 +49,21 @@ public sealed class ConfigService
     {
         try
         {
+            string? dir = Path.GetDirectoryName(_configPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
             string json = JsonSerializer.Serialize(Current, JsonOptions);
             File.WriteAllText(_configPath, json);
         }
-        catch
+        catch (Exception ex)
         {
-            // Игнорируем временную ошибку записи
+            try
+            {
+                string logPath = Path.Combine(Path.GetDirectoryName(_configPath)!, "app.log");
+                File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss.fff}] Config save error: {ex.Message}{Environment.NewLine}");
+            }
+            catch { }
         }
     }
 }

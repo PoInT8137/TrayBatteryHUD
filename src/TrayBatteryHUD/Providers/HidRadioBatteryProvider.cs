@@ -23,7 +23,15 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
     private List<BatteryDevice> ScanInternal(CancellationToken ct)
     {
         var results = new List<BatteryDevice>();
-        var allHid = DeviceList.Local.GetHidDevices().ToList();
+        List<HidDevice> allHid;
+        try
+        {
+            allHid = DeviceList.Local.GetHidDevices().ToList();
+        }
+        catch
+        {
+            return results;
+        }
 
         // 1. Compx CX52850 / VGN / ATK / Darmoshark 2.4G Receiver (VID 0x3554, 17-byte vendor HID)
         var compxDevices = allHid
@@ -53,9 +61,7 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         {
             if (ct.IsCancellationRequested) break;
             var dev = group.First();
-            var parsed = QueryLogitechHidPlusPlus(dev);
-            if (parsed != null)
-                results.Add(parsed);
+            results.AddRange(QueryLogitechHidPlusPlus(dev));
         }
 
         return results;
@@ -148,56 +154,66 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         };
     }
 
-    private static BatteryDevice? QueryLogitechHidPlusPlus(HidDevice dev)
+    private static IEnumerable<BatteryDevice> QueryLogitechHidPlusPlus(HidDevice dev)
     {
-        // Базовый опрос HID++ 1.0/2.0 для приёмников Logitech (индекс устройства 1..6)
-        // Возвращает null, если не удалось прочитать, чтобы не засорять список
+        var found = new List<BatteryDevice>();
         try
         {
             if (dev.GetMaxOutputReportLength() < 7 || dev.GetMaxInputReportLength() < 7)
-                return null;
+                return found;
 
             using var stream = dev.Open();
             stream.ReadTimeout = 150;
             stream.WriteTimeout = 150;
 
-            // Пробуем HID++ 1.0 Register 0x07 (Battery status) на устройстве index=1
-            byte[] req = new byte[7];
-            req[0] = 0x10;
-            req[1] = 0x01;
-            req[2] = 0x81; // Get Register
-            req[3] = 0x07; // Battery status
-            stream.Write(req);
+            string rawName = SafeGetProductName(dev) ?? "Logitech Wireless";
+            string cleanName = DeviceClassifier.CleanName(rawName);
 
-            byte[] resp = new byte[Math.Max(7, dev.GetMaxInputReportLength())];
-            int read = stream.Read(resp, 0, resp.Length);
-            if (read >= 7 && resp[0] == 0x10 && resp[2] == 0x81 && resp[3] == 0x07)
+            for (byte devIndex = 1; devIndex <= 6; devIndex++)
             {
-                int level = resp[4];
-                if (level is >= 0 and <= 100)
+                byte[] req = new byte[7];
+                req[0] = 0x10;
+                req[1] = devIndex;
+                req[2] = 0x81; // Get Register
+                req[3] = 0x07; // Battery status
+                stream.Write(req);
+
+                byte[] resp = new byte[Math.Max(7, dev.GetMaxInputReportLength())];
+                try
                 {
-                    string rawName = SafeGetProductName(dev) ?? "Logitech Wireless";
-                    return new BatteryDevice
+                    int read = stream.Read(resp, 0, resp.Length);
+                    if (read >= 7 && resp[0] == 0x10 && resp[1] == devIndex && resp[2] == 0x81 && resp[3] == 0x07)
                     {
-                        Id = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:1",
-                        GroupKey = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:1",
-                        Name = DeviceClassifier.CleanName(rawName),
-                        BatteryPercent = level,
-                        IsOnline = true,
-                        Type = DeviceClassifier.InferType(rawName),
-                        Connection = ConnectionKind.Radio24G,
-                        ProviderName = "HID++",
-                        LastUpdated = DateTime.Now
-                    };
+                        int level = resp[4];
+                        if (level is >= 0 and <= 100)
+                        {
+                            found.Add(new BatteryDevice
+                            {
+                                Id = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:{devIndex}",
+                                GroupKey = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:{devIndex}",
+                                Name = found.Count == 0 ? cleanName : $"{cleanName} #{devIndex}",
+                                BatteryPercent = level,
+                                IsOnline = true,
+                                Type = DeviceClassifier.InferType(rawName),
+                                Connection = ConnectionKind.Radio24G,
+                                ProviderName = "HID++",
+                                LastUpdated = DateTime.Now
+                            });
+                        }
+                    }
+                }
+                catch
+                {
+                    // Следующий слот приёмника
                 }
             }
         }
         catch
         {
-            // Игнорируем таймаут/ошибку доступа
+            // Игнорируем ошибку открытия
         }
 
-        return null;
+        return found;
     }
 
     private static bool HasUsagePage(HidDevice dev, ushort usagePage)

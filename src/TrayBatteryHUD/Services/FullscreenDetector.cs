@@ -11,7 +11,7 @@ public static class FullscreenDetector
             if (NativeMethods.SHQueryUserNotificationState(out var state) == 0)
             {
                 return state == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN ||
-                       state == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY;
+                       state == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE;
             }
         }
         catch

@@ -11,12 +11,22 @@ public static class TrayPositionService
 
     public static void PositionCapsule(Window window, AppConfig config)
     {
+        double width = window.ActualWidth > 0 ? window.ActualWidth : 160;
+        double height = window.ActualHeight > 0 ? window.ActualHeight : 34;
+
         if (config.DockMode == TrayDockMode.Custom &&
-            !double.IsNaN(config.CustomLeft) &&
-            !double.IsNaN(config.CustomTop))
+            config.CustomLeft is double customLeft &&
+            config.CustomTop is double customTop &&
+            !double.IsNaN(customLeft) &&
+            !double.IsNaN(customTop))
         {
-            window.Left = config.CustomLeft;
-            window.Top = config.CustomTop;
+            double vLeft = SystemParameters.VirtualScreenLeft;
+            double vTop = SystemParameters.VirtualScreenTop;
+            double vRight = vLeft + SystemParameters.VirtualScreenWidth;
+            double vBottom = vTop + SystemParameters.VirtualScreenHeight;
+
+            window.Left = Math.Max(vLeft, Math.Min(customLeft, vRight - width));
+            window.Top = Math.Max(vTop, Math.Min(customTop, vBottom - height));
             return;
         }
 
@@ -29,8 +39,6 @@ public static class TrayPositionService
             ? NativeMethods.FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null)
             : IntPtr.Zero;
 
-        double width = window.ActualWidth > 0 ? window.ActualWidth : 160;
-        double height = window.ActualHeight > 0 ? window.ActualHeight : 34;
         var wa = SystemParameters.WorkArea;
 
         if (config.DockMode == TrayDockMode.LeftOfTray &&

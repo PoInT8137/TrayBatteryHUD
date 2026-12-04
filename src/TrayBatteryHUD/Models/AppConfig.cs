@@ -10,8 +10,8 @@ public enum TrayDockMode
 public sealed class AppConfig
 {
     public TrayDockMode DockMode { get; set; } = TrayDockMode.LeftOfTray;
-    public double CustomLeft { get; set; } = double.NaN;
-    public double CustomTop { get; set; } = double.NaN;
+    public double? CustomLeft { get; set; }
+    public double? CustomTop { get; set; }
     public int PollIntervalSeconds { get; set; } = 30;
     public int LowBatteryThreshold { get; set; } = 25;
     public int CriticalBatteryThreshold { get; set; } = 10;

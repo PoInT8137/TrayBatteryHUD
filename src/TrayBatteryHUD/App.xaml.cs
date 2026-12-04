@@ -208,12 +208,14 @@ public partial class App : System.Windows.Application
         if (shouldShow)
         {
             if (!_capsuleWindow.IsVisible)
-            {
                 _capsuleWindow.Show();
-                _capsuleWindow.Reposition();
-            }
+
             if (_configService.Current.DockMode == TrayDockMode.LeftOfTray)
-                _capsuleWindow.EnsureTopMostIfNeeded();
+            {
+                _capsuleWindow.Reposition();
+                if (_flyoutWindow?.IsVisible != true)
+                    _capsuleWindow.EnsureTopMostIfNeeded();
+            }
         }
         else if (_capsuleWindow.IsVisible)
         {

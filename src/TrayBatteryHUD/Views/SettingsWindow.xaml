@@ -11,7 +11,7 @@
 
     <StackPanel Margin="18">
         <TextBlock Text="Позиция плашки" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6" />
-        <ComboBox x:Name="DockModeCombo" Margin="0,0,0,12" Padding="8,5">
+        <ComboBox x:Name="DockModeCombo" Margin="0,0,0,12" Padding="8,5" Foreground="#18181B">
             <ComboBoxItem Content="Над системным треем" Tag="AboveTray" />
             <ComboBoxItem Content="Слева от системного трея" Tag="LeftOfTray" />
             <ComboBoxItem Content="Свободно (перетаскивание мышью)" Tag="Custom" />

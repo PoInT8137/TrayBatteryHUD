@@ -43,6 +43,7 @@ public sealed class PnPBatteryProvider : IBatteryProvider
 
             // Исключаем проводные ИБП и системные батареи, если вдруг попали
             if (rawName.Contains("UPS", StringComparison.OrdinalIgnoreCase) ||
+                rawName.Contains("ИБП", StringComparison.OrdinalIgnoreCase) ||
                 rawName.Contains("Microsoft ACPI", StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -52,12 +53,16 @@ public sealed class PnPBatteryProvider : IBatteryProvider
                 ? ConnectionKind.BluetoothLE
                 : id.StartsWith("BTH", StringComparison.OrdinalIgnoreCase)
                     ? ConnectionKind.Bluetooth
-                    : ConnectionKind.WirelessOther;
+                    : ConnectionKind.Radio24G;
+
+            string? groupKey = (containerId.HasValue && containerId.Value != Guid.Empty)
+                ? containerId.Value.ToString("N")
+                : cleanName.ToLowerInvariant();
 
             results.Add(new BatteryDevice
             {
                 Id = $"pnp:{id}",
-                GroupKey = containerId?.ToString("N") ?? cleanName.ToLowerInvariant(),
+                GroupKey = groupKey,
                 Name = cleanName,
                 BatteryPercent = battery.Value,
                 IsOnline = true,
@@ -75,13 +80,15 @@ public sealed class PnPBatteryProvider : IBatteryProvider
     {
         if (instanceId.StartsWith("ACPI\\", StringComparison.OrdinalIgnoreCase) ||
             instanceId.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase) ||
-            instanceId.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase))
+            instanceId.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase) ||
+            instanceId.StartsWith("HID\\VID_0D9F", StringComparison.OrdinalIgnoreCase))
             return false;
 
         return instanceId.StartsWith("BTHENUM\\", StringComparison.OrdinalIgnoreCase) ||
                instanceId.StartsWith("BTHLE\\", StringComparison.OrdinalIgnoreCase) ||
                instanceId.StartsWith("BTHLEDevice\\", StringComparison.OrdinalIgnoreCase) ||
-               instanceId.StartsWith("BTH\\", StringComparison.OrdinalIgnoreCase);
+               instanceId.StartsWith("BTH\\", StringComparison.OrdinalIgnoreCase) ||
+               instanceId.StartsWith("HID\\", StringComparison.OrdinalIgnoreCase);
     }
 
     private static byte? GetByteProperty(uint devInst, NativeMethods.DEVPROPKEY key)
