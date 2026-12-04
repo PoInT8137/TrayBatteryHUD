@@ -19,6 +19,7 @@ public partial class SettingsWindow : Window
 
     private void LoadFromConfig()
     {
+        VersionText.Text = $"v{UpdateService.CurrentVersion}";
         var cfg = _configService.Current;
         foreach (ComboBoxItem item in DockModeCombo.Items)
         {
@@ -119,5 +120,10 @@ public partial class SettingsWindow : Window
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    private void NumericOnly_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+    {
+        e.Handled = !e.Text.All(char.IsDigit);
     }
 }

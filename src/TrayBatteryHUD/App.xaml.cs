@@ -183,6 +183,7 @@ public partial class App : System.Windows.Application
         }
 
         _flyoutWindow.Show();
+        _flyoutWindow.UpdateLayout();
         TrayPositionService.PositionFlyoutAboveCapsule(_flyoutWindow, _capsuleWindow);
         _flyoutWindow.Activate();
     }
