@@ -1,15 +1,15 @@
 [Setup]
 AppId={{8D4F6C2B-9A3E-4E1C-9B27-3F1D6B8E4A10}
 AppName=TrayBatteryHUD
-AppVersion=1.0.4
-AppVerName=TrayBatteryHUD 1.0.4
+AppVersion=1.0.5
+AppVerName=TrayBatteryHUD 1.0.5
 AppPublisher=PoInT8137
 AppPublisherURL=https://github.com/PoInT8137/TrayBatteryHUD
 DefaultDirName={localappdata}\Programs\TrayBatteryHUD
 DefaultGroupName=TrayBatteryHUD
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=TrayBatteryHUD-Setup-1.0.4
+OutputBaseFilename=TrayBatteryHUD-Setup-1.0.5
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

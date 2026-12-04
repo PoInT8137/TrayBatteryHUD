@@ -209,8 +209,21 @@ public partial class App : System.Windows.Application
 
     private async Task CheckForUpdatesAsync(bool silent)
     {
-        var info = await UpdateService.CheckForUpdateAsync();
-        if (info == null)
+        var result = await UpdateService.CheckForUpdateAsync();
+        if (result.Status == UpdateCheckStatus.Error)
+        {
+            if (!silent)
+            {
+                System.Windows.MessageBox.Show(
+                    $"Не удалось проверить обновления.\nПричина: {result.ErrorMessage}",
+                    "TrayBatteryHUD",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            return;
+        }
+
+        if (result.Status == UpdateCheckStatus.UpToDate || result.Info == null)
         {
             if (!silent)
             {
@@ -223,6 +236,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        var info = result.Info;
         var ans = System.Windows.MessageBox.Show(
             $"Доступна новая версия TrayBatteryHUD {info.LatestVersion} (у вас {UpdateService.CurrentVersion}).\n\nСкачать и установить обновление автоматически?",
             "Доступно обновление",

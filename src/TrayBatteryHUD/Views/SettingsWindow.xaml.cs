@@ -72,8 +72,18 @@ public partial class SettingsWindow : Window
         CheckUpdateBtn.Content = "Проверка...";
         try
         {
-            var info = await UpdateService.CheckForUpdateAsync();
-            if (info == null)
+            var result = await UpdateService.CheckForUpdateAsync();
+            if (result.Status == UpdateCheckStatus.Error)
+            {
+                System.Windows.MessageBox.Show(
+                    $"Не удалось проверить обновления.\nПричина: {result.ErrorMessage}",
+                    "Ошибка проверки обновлений",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            if (result.Status == UpdateCheckStatus.UpToDate || result.Info == null)
             {
                 System.Windows.MessageBox.Show(
                     $"У вас установлена актуальная версия ({UpdateService.CurrentVersion}).",
@@ -83,6 +93,7 @@ public partial class SettingsWindow : Window
                 return;
             }
 
+            var info = result.Info;
             var ans = System.Windows.MessageBox.Show(
                 $"Доступна новая версия {info.LatestVersion} (текущая {UpdateService.CurrentVersion}).\n\nСкачать и установить сейчас?",
                 "Доступно обновление TrayBatteryHUD",
