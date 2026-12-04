@@ -123,6 +123,7 @@ public partial class App : System.Windows.Application
 
         menu.Items.Add("Настройки...", null, (_, _) => OpenSettings());
         menu.Items.Add("Проверить обновления...", null, async (_, _) => await CheckForUpdatesAsync(silent: false));
+        menu.Items.Add("Скопировать диагностику устройств", null, (_, _) => CopyDiagnostics());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => Shutdown());
 
@@ -206,6 +207,24 @@ public partial class App : System.Windows.Application
         };
         _settingsWindow.Show();
         _settingsWindow.Activate();
+    }
+
+    private static void CopyDiagnostics()
+    {
+        try
+        {
+            string report = DiagnosticsService.BuildReport();
+            System.Windows.Clipboard.SetText(report);
+            System.Windows.MessageBox.Show(
+                "Отчёт диагностики скопирован в буфер обмена (Ctrl+V).\nОтправьте его разработчику для добавления поддержки ваших устройств.",
+                "Диагностика TrayBatteryHUD",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Ошибка диагностики: {ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async Task CheckForUpdatesAsync(bool silent)

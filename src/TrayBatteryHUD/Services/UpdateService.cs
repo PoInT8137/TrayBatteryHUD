@@ -21,11 +21,13 @@ public static class UpdateService
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/PoInT8137/TrayBatteryHUD/releases/latest";
     private const string LatestReleaseWebUrl = "https://github.com/PoInT8137/TrayBatteryHUD/releases/latest";
 
-    private static readonly HttpClient Http = CreateClient();
+    private static readonly HttpClient ProxyHttp = CreateClient(useProxy: true);
+    private static readonly HttpClient DirectHttp = CreateClient(useProxy: false);
 
-    private static HttpClient CreateClient()
+    private static HttpClient CreateClient(bool useProxy)
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var handler = new HttpClientHandler { UseProxy = useProxy };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("TrayBatteryHUD/1.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
@@ -42,20 +44,31 @@ public static class UpdateService
 
     public static async Task<UpdateCheckResult> CheckForUpdateAsync(CancellationToken ct = default)
     {
-        // 1. Пробуем GitHub API
-        var apiResult = await TryCheckViaApiAsync(ct);
-        if (apiResult.Status != UpdateCheckStatus.Error)
-            return apiResult;
+        // Пробуем сначала прямое соединение (если системный прокси мёртв, например 127.0.0.1:8889), затем системный прокси
+        HttpClient[] clients = [ProxyHttp, DirectHttp];
+        UpdateCheckResult lastError = new(UpdateCheckStatus.Error, ErrorMessage: "Нет ответа от GitHub.");
 
-        // 2. Fallback: проверка через web-редирект github.com/.../releases/latest (без лимита API)
-        return await TryCheckViaWebRedirectAsync(ct);
+        foreach (var client in clients)
+        {
+            var apiResult = await TryCheckViaApiAsync(client, ct);
+            if (apiResult.Status != UpdateCheckStatus.Error)
+                return apiResult;
+
+            var webResult = await TryCheckViaWebRedirectAsync(client, ct);
+            if (webResult.Status != UpdateCheckStatus.Error)
+                return webResult;
+
+            lastError = webResult;
+        }
+
+        return lastError;
     }
 
-    private static async Task<UpdateCheckResult> TryCheckViaApiAsync(CancellationToken ct)
+    private static async Task<UpdateCheckResult> TryCheckViaApiAsync(HttpClient client, CancellationToken ct)
     {
         try
         {
-            using var resp = await Http.GetAsync(LatestReleaseApiUrl, ct);
+            using var resp = await client.GetAsync(LatestReleaseApiUrl, ct);
             if (!resp.IsSuccessStatusCode)
                 return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: $"GitHub API: {(int)resp.StatusCode}");
 
@@ -104,11 +117,11 @@ public static class UpdateService
         }
     }
 
-    private static async Task<UpdateCheckResult> TryCheckViaWebRedirectAsync(CancellationToken ct)
+    private static async Task<UpdateCheckResult> TryCheckViaWebRedirectAsync(HttpClient client, CancellationToken ct)
     {
         try
         {
-            using var resp = await Http.GetAsync(LatestReleaseWebUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var resp = await client.GetAsync(LatestReleaseWebUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode || resp.RequestMessage?.RequestUri == null)
                 return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: $"GitHub вернул {(int)resp.StatusCode}");
 
@@ -136,27 +149,31 @@ public static class UpdateService
 
     public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info, CancellationToken ct = default)
     {
-        try
+        string tempInstaller = Path.Combine(Path.GetTempPath(), $"TrayBatteryHUD-Setup-{info.LatestVersion}.exe");
+
+        foreach (var client in new[] { ProxyHttp, DirectHttp })
         {
-            string tempInstaller = Path.Combine(Path.GetTempPath(), $"TrayBatteryHUD-Setup-{info.LatestVersion}.exe");
-            using (var resp = await Http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+            try
             {
+                using var resp = await client.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
                 resp.EnsureSuccessStatusCode();
                 await using var fs = new FileStream(tempInstaller, FileMode.Create, FileAccess.Write, FileShare.None);
                 await resp.Content.CopyToAsync(fs, ct);
-            }
 
-            Process.Start(new ProcessStartInfo
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = tempInstaller,
+                    Arguments = "/SILENT /CLOSEAPPLICATIONS",
+                    UseShellExecute = true
+                });
+                return true;
+            }
+            catch
             {
-                FileName = tempInstaller,
-                Arguments = "/SILENT /CLOSEAPPLICATIONS",
-                UseShellExecute = true
-            });
-            return true;
+                // Пробуем следующий клиент (без прокси)
+            }
         }
-        catch
-        {
-            return false;
-        }
+
+        return false;
     }
 }
