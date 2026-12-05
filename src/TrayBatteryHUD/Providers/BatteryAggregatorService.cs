@@ -14,6 +14,7 @@ public sealed class BatteryAggregatorService
         [
             new PnPBatteryProvider(),
             new AepBatteryProvider(),
+            new AirPodsBatteryProvider(),
             new HidRadioBatteryProvider(),
             new XInputBatteryProvider()
         ];
