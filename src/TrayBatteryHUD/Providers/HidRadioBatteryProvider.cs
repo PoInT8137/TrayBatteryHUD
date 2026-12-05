@@ -75,10 +75,11 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         foreach (var group in logiGroups)
         {
             if (ct.IsCancellationRequested) break;
+            var inferredType = InferTypeFromSiblingHid(allHid, group.First().VendorID, group.First().ProductID);
             var ordered = group.OrderByDescending(SafeMaxOut).ToList();
             foreach (var dev in ordered)
             {
-                var found = QueryLogitechHidPlusPlus(dev, ct).ToList();
+                var found = QueryLogitechHidPlusPlus(dev, inferredType, ct).ToList();
                 if (found.Count > 0)
                 {
                     results.AddRange(found);
@@ -259,7 +260,7 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         };
     }
 
-    private IEnumerable<BatteryDevice> QueryLogitechHidPlusPlus(HidDevice dev, CancellationToken ct)
+    private IEnumerable<BatteryDevice> QueryLogitechHidPlusPlus(HidDevice dev, DeviceType fallbackType, CancellationToken ct)
     {
         var found = new List<BatteryDevice>();
         try
@@ -274,6 +275,10 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
 
             string rawName = SafeGetProductName(dev) ?? "Logitech Wireless";
             string cleanName = DeviceClassifier.CleanName(rawName);
+            DeviceType resolvedType = DeviceClassifier.InferType(rawName);
+            if (resolvedType == DeviceType.Generic && fallbackType != DeviceType.Generic)
+                resolvedType = fallbackType;
+
             byte[] slots = [1, 2, 3, 4, 5, 6];
 
             foreach (byte devIndex in slots)
@@ -283,10 +288,10 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
                 BatteryDevice? parsed = null;
 
                 if (outLen >= 20 && inLen >= 20)
-                    parsed = TryLogitechHid20(stream, devIndex, key, cleanName, rawName, ct);
+                    parsed = TryLogitechHid20(stream, devIndex, key, cleanName, resolvedType, ct);
 
-                if (parsed == null && outLen == 7)
-                    parsed = TryLogitechHid10(stream, devIndex, inLen, key, cleanName, rawName, ct);
+                if (parsed == null)
+                    parsed = TryLogitechHid10(stream, devIndex, outLen, inLen, key, cleanName, resolvedType, ct);
 
                 if (parsed != null)
                     found.Add(parsed);
@@ -296,7 +301,7 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
             if (found.Count == 0 && outLen >= 20 && inLen >= 20 && !ct.IsCancellationRequested)
             {
                 string key = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:FF";
-                var direct = TryLogitechHid20(stream, 0xFF, key, cleanName, rawName, ct);
+                var direct = TryLogitechHid20(stream, 0xFF, key, cleanName, resolvedType, ct);
                 if (direct != null) found.Add(direct);
             }
         }
@@ -305,10 +310,11 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         return found;
     }
 
-    private static BatteryDevice? TryLogitechHid20(HidStream stream, byte devIndex, string key, string cleanName, string rawName, CancellationToken ct)
+    private static BatteryDevice? TryLogitechHid20(HidStream stream, byte devIndex, string key, string cleanName, DeviceType deviceType, CancellationToken ct)
     {
         const byte swId = 0x0A;
-        ushort[] batteryFeatures = [0x1004, 0x1000];
+        // 0x1004 = Unified Battery, 0x1000 = Battery Level Status, 0x1001 = Battery Voltage (G305/G502/G Pro и др.)
+        ushort[] batteryFeatures = [0x1004, 0x1000, 0x1001];
 
         foreach (ushort featId in batteryFeatures)
         {
@@ -340,23 +346,43 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
                 byte[]? batResp = ReadMatchingHidPlusPlus(stream, 20, devIndex, featIndex, swId, ct);
                 if (batResp == null) continue;
 
-                int pct = batResp[4];
-                // Для 0x1004, если точный процент = 0, используем битовую маску уровня из batResp[5]
-                if (featId == 0x1004 && pct == 0 && batResp[5] != 0)
-                {
-                    byte mask = batResp[5];
-                    pct = (mask & 0x08) != 0 ? 100
-                        : (mask & 0x04) != 0 ? 60
-                        : (mask & 0x02) != 0 ? 25
-                        : 5;
-                }
+                int pct;
+                bool charging;
 
-                if (pct is >= 0 and <= 100)
+                if (featId == 0x1001)
                 {
-                    bool charging = featId == 0x1004
+                    // Battery Voltage: batResp[4..5] = voltage in mV (big-endian), batResp[6] = flags (bit 7 = charging)
+                    int mv = (batResp[4] << 8) | batResp[5];
+                    if (mv < 900 || mv > 5000) continue;
+                    // Для Li-Ion (3.3V..4.2V) и AA/AAA (1.0V..1.55V)
+                    pct = mv >= 2500
+                        ? Math.Clamp((int)Math.Round((mv - 3350) * 100.0 / (4150 - 3350)), 1, 100)
+                        : Math.Clamp((int)Math.Round((mv - 1050) * 100.0 / (1520 - 1050)), 1, 100);
+                    charging = (batResp[6] & 0x80) != 0;
+                }
+                else
+                {
+                    pct = batResp[4];
+                    if (featId == 0x1004 && pct == 0 && batResp[5] != 0)
+                    {
+                        byte mask = batResp[5];
+                        pct = (mask & 0x08) != 0 ? 100
+                            : (mask & 0x04) != 0 ? 60
+                            : (mask & 0x02) != 0 ? 25
+                            : 5;
+                    }
+                    else if (pct == 0 && batResp[5] == 0)
+                    {
+                        continue; // Невалидные нулевые данные
+                    }
+
+                    charging = featId == 0x1004
                         ? (batResp[6] is 1 or 2)
                         : (batResp[6] is 1 or 2 or 4);
+                }
 
+                if (pct is >= 1 and <= 100)
+                {
                     return new BatteryDevice
                     {
                         Id = key,
@@ -365,7 +391,7 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
                         BatteryPercent = pct,
                         IsCharging = charging,
                         IsOnline = true,
-                        Type = DeviceClassifier.InferType(rawName),
+                        Type = deviceType,
                         Connection = ConnectionKind.Radio24G,
                         ProviderName = "HID++ 2.0",
                         LastUpdated = DateTime.Now
@@ -396,11 +422,11 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         return null;
     }
 
-    private static BatteryDevice? TryLogitechHid10(HidStream stream, byte devIndex, int inLen, string key, string cleanName, string rawName, CancellationToken ct)
+    private static BatteryDevice? TryLogitechHid10(HidStream stream, byte devIndex, int outLen, int inLen, string key, string cleanName, DeviceType deviceType, CancellationToken ct)
     {
         try
         {
-            byte[] req = new byte[7];
+            byte[] req = new byte[outLen >= 7 ? 7 : outLen];
             req[0] = 0x10;
             req[1] = devIndex;
             req[2] = 0x81; // Get Register
@@ -419,14 +445,16 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
                 if (resp[2] == 0x8F) return null; // Error
                 if (resp[0] == 0x10 && resp[2] == 0x81 && resp[3] == 0x07)
                 {
-                    // По спецификации HID++ 1.0 регистр 0x07 возвращает дискретные уровни: 1, 3, 5, 7
+                    // resp[4] == 0 означает неизвестно/спит — не показываем ложные 5%!
+                    if (resp[4] == 0) return null;
+
                     int level = resp[4] switch
                     {
-                        <= 1 => 5,
-                        <= 3 => 25,
-                        <= 5 => 60,
-                        <= 7 => 100,
-                        <= 100 => resp[4],
+                        1 => 10,
+                        3 => 30,
+                        5 => 60,
+                        7 => 100,
+                        >= 10 and <= 100 => resp[4],
                         _ => -1
                     };
                     if (level < 0) return null;
@@ -440,7 +468,7 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
                         BatteryPercent = level,
                         IsCharging = charging,
                         IsOnline = true,
-                        Type = DeviceClassifier.InferType(rawName),
+                        Type = deviceType,
                         Connection = ConnectionKind.Radio24G,
                         ProviderName = "HID++ 1.0",
                         LastUpdated = DateTime.Now
@@ -451,6 +479,27 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         catch { }
 
         return null;
+    }
+
+    private static DeviceType InferTypeFromSiblingHid(List<HidDevice> allHid, int vid, int pid)
+    {
+        bool hasMouse = false, hasKbd = false;
+        foreach (var d in allHid.Where(x => x.VendorID == vid && x.ProductID == pid))
+        {
+            try
+            {
+                var usages = d.GetReportDescriptor().DeviceItems.SelectMany(i => i.Usages.GetAllValues());
+                foreach (uint u in usages)
+                {
+                    if (u == 0x00010002) hasMouse = true;
+                    else if (u == 0x00010006) hasKbd = true;
+                }
+            }
+            catch { }
+        }
+        if (hasMouse && !hasKbd) return DeviceType.Mouse;
+        if (hasKbd && !hasMouse) return DeviceType.Keyboard;
+        return DeviceType.Generic;
     }
 
     private static BatteryDevice? QueryRazerBattery(HidDevice dev, CancellationToken ct)

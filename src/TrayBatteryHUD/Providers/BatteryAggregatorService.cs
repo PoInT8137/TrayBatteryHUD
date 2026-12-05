@@ -9,15 +9,19 @@ public sealed class BatteryAggregatorService
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
     public BatteryAggregatorService()
-    {
-        _providers =
-        [
+        : this([
             new PnPBatteryProvider(),
             new AepBatteryProvider(),
             new AirPodsBatteryProvider(),
             new HidRadioBatteryProvider(),
             new XInputBatteryProvider()
-        ];
+        ])
+    {
+    }
+
+    internal BatteryAggregatorService(IReadOnlyList<IBatteryProvider> providers)
+    {
+        _providers = providers;
     }
 
     public async Task<IReadOnlyList<BatteryDevice>> RefreshAsync(AppConfig config, CancellationToken ct = default)
@@ -34,6 +38,9 @@ public sealed class BatteryAggregatorService
             {
                 foreach (var dev in batch)
                 {
+                    if (dev.BatteryPercent is < 0 or > 100)
+                        continue;
+
                     if (!dev.IsOnline && !config.ShowOfflineRadioDevices)
                         continue;
 

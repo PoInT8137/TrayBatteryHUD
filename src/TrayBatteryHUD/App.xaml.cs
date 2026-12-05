@@ -219,6 +219,7 @@ public partial class App : System.Windows.Application
         {
             _flyoutWindow = new FlyoutWindow(_viewModel);
             _flyoutWindow.OpenSettingsRequested += (_, _) => OpenSettings();
+            _flyoutWindow.InstallUpdateRequested += (_, _) => _ = SafeRunAsync(InstallAvailableUpdateAsync);
         }
 
         if (_flyoutWindow.IsVisible)
@@ -361,6 +362,12 @@ public partial class App : System.Windows.Application
             }
 
             var info = result.Info;
+            _viewModel.SetAvailableUpdate(info);
+
+            // В тихом режиме не мешаем всплывающим окном — показываем карточку обновления во Flyout и точку на капсуле
+            if (silent)
+                return;
+
             var ans = System.Windows.MessageBox.Show(
                 $"Доступна новая версия TrayBatteryHUD {info.LatestVersion} (у вас {UpdateService.CurrentVersion}).\n\nСкачать и установить обновление автоматически?",
                 "Доступно обновление",
@@ -368,25 +375,31 @@ public partial class App : System.Windows.Application
                 MessageBoxImage.Question);
 
             if (ans == MessageBoxResult.Yes)
-            {
-                var (ok, err) = await UpdateService.DownloadAndInstallAsync(info, ReleaseSingleInstanceMutex);
-                if (ok)
-                {
-                    Shutdown();
-                }
-                else
-                {
-                    System.Windows.MessageBox.Show(
-                        $"Не удалось скачать или запустить обновление.\nПричина: {err}",
-                        "Ошибка обновления",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
-                }
-            }
+                await InstallAvailableUpdateAsync();
         }
         finally
         {
             _updateCheckLock.Release();
+        }
+    }
+
+    private async Task InstallAvailableUpdateAsync()
+    {
+        var info = _viewModel.AvailableUpdate;
+        if (info == null) return;
+
+        var (ok, err) = await UpdateService.DownloadAndInstallAsync(info, ReleaseSingleInstanceMutex);
+        if (ok)
+        {
+            Shutdown();
+        }
+        else
+        {
+            System.Windows.MessageBox.Show(
+                $"Не удалось скачать или запустить обновление.\nПричина: {err}",
+                "Ошибка обновления",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
     }
 

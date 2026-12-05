@@ -39,11 +39,25 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isLightTheme;
     private bool _isRefreshing;
     private bool _refreshPending;
+    private UpdateInfo? _availableUpdate;
 
     public ObservableCollection<DeviceItemViewModel> Devices { get; } = new();
 
     public bool IsEmpty => Devices.Count == 0;
     public AppConfig Config => _configService.Current;
+
+    public UpdateInfo? AvailableUpdate => _availableUpdate;
+    public bool HasUpdate => _availableUpdate != null;
+    public string UpdateBannerTitle => _availableUpdate != null ? $"Доступна версия {_availableUpdate.LatestVersion}" : string.Empty;
+    public string UpdateBannerSubtitle => "Скачается и установится автоматически...";
+
+    public void SetAvailableUpdate(UpdateInfo? info)
+    {
+        _availableUpdate = info;
+        OnPropertyChanged(nameof(AvailableUpdate));
+        OnPropertyChanged(nameof(HasUpdate));
+        OnPropertyChanged(nameof(UpdateBannerTitle));
+    }
 
     public System.Windows.Media.Brush SurfaceBrush => _isLightTheme ? LightSurface : DarkSurface;
     public System.Windows.Media.Brush FlyoutSurfaceBrush => _isLightTheme ? LightFlyoutSurface : DarkFlyoutSurface;

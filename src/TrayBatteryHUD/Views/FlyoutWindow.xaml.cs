@@ -13,6 +13,7 @@ public partial class FlyoutWindow : Window
     private readonly MainViewModel _viewModel;
     public long LastDeactivatedTick { get; private set; }
     public event EventHandler? OpenSettingsRequested;
+    public event EventHandler? InstallUpdateRequested;
 
     public FlyoutWindow(MainViewModel viewModel)
     {
@@ -65,5 +66,12 @@ public partial class FlyoutWindow : Window
     {
         Hide();
         OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        InstallUpdateBtn.IsEnabled = false;
+        InstallUpdateBtn.Content = "Загрузка...";
+        InstallUpdateRequested?.Invoke(this, EventArgs.Empty);
     }
 }
