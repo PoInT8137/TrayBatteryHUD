@@ -34,6 +34,7 @@ public class AdversarialBugHuntTests
     [InlineData("Logitech K380", null, DeviceType.Keyboard)]
     [InlineData("MX Keys Mini", null, DeviceType.Keyboard)]
     [InlineData("K270 Wireless", null, DeviceType.Keyboard)]
+    [InlineData("ARDOR_Wakizashi-1", "BTHLE\\DEV_CA1F7A36ED9D", DeviceType.Keyboard)]
     [InlineData("AirPods Pro", "BTHENUM\\DEV_1234", DeviceType.Headphones)]
     [InlineData("LE-HD 350BT Hands-Free AG", "BTHENUM\\123", DeviceType.Headphones)]
     [InlineData("USB Receiver", "HID\\VID_046D&PID_C52B", DeviceType.Generic)]

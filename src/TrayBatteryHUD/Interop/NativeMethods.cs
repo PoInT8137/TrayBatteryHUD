@@ -197,6 +197,12 @@ internal static class NativeMethods
         pid = 2
     };
 
+    public static readonly DEVPROPKEY DEVPKEY_Device_Class = new()
+    {
+        fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+        pid = 9
+    };
+
     public static readonly DEVPROPKEY DEVPKEY_Device_ContainerId = new()
     {
         fmtid = new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"),

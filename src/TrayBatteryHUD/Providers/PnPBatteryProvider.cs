@@ -19,16 +19,43 @@ public sealed class PnPBatteryProvider : IBatteryProvider
         string[]? deviceIds = GetPresentDeviceIds();
         if (deviceIds == null) return results;
 
+        // Универсальное определение типа любого физического устройства по классу дочерних PnP-узлов в том же ContainerId
+        var containerTypes = new Dictionary<Guid, DeviceType>();
+        var candidates = new List<(string Id, uint DevInst, int Battery, Guid? ContainerId)>();
+
         foreach (string id in deviceIds)
         {
             if (ct.IsCancellationRequested) break;
-            if (!IsWirelessCandidate(id)) continue;
-
             if (NativeMethods.CM_Locate_DevNode(out uint devInst, id, NativeMethods.CM_LOCATE_DEVNODE_NORMAL) != NativeMethods.CR_SUCCESS)
                 continue;
 
+            Guid? containerId = GetGuidProperty(devInst, NativeMethods.DEVPKEY_Device_ContainerId);
+            if (containerId.HasValue && containerId.Value != Guid.Empty)
+            {
+                string? devClass = GetStringProperty(devInst, NativeMethods.DEVPKEY_Device_Class);
+                var inferred = ClassToDeviceType(devClass, id);
+                if (inferred != DeviceType.Generic)
+                {
+                    // Приоритет: Keyboard > Gamepad > Mouse > Headphones (клавиатуры часто имеют доп. HID Mouse-интерфейс)
+                    if (!containerTypes.TryGetValue(containerId.Value, out var existing) ||
+                        GetTypePriority(inferred) > GetTypePriority(existing))
+                    {
+                        containerTypes[containerId.Value] = inferred;
+                    }
+                }
+            }
+
+            if (!IsWirelessCandidate(id)) continue;
+
             int? battery = GetBatteryPercentProperty(devInst, NativeMethods.DEVPKEY_Device_BatteryPercentage);
             if (battery is null or < 0 or > 100) continue;
+
+            candidates.Add((id, devInst, battery.Value, containerId));
+        }
+
+        foreach (var (id, devInst, battery, containerId) in candidates)
+        {
+            if (ct.IsCancellationRequested) break;
 
             string rawName = GetStringProperty(devInst, NativeMethods.DEVPKEY_Device_FriendlyName)
                           ?? GetStringProperty(devInst, NativeMethods.DEVPKEY_Device_DeviceDesc)
@@ -39,7 +66,6 @@ public sealed class PnPBatteryProvider : IBatteryProvider
                 rawName.Contains("Microsoft ACPI", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            Guid? containerId = GetGuidProperty(devInst, NativeMethods.DEVPKEY_Device_ContainerId);
             string cleanName = DeviceClassifier.CleanName(rawName);
             var conn = id.StartsWith("BTHLE", StringComparison.OrdinalIgnoreCase)
                 ? ConnectionKind.BluetoothLE
@@ -51,14 +77,20 @@ public sealed class PnPBatteryProvider : IBatteryProvider
                 ? containerId.Value.ToString("N")
                 : cleanName.ToLowerInvariant();
 
+            DeviceType resolvedType = DeviceType.Generic;
+            if (containerId.HasValue && containerTypes.TryGetValue(containerId.Value, out var fromContainer))
+                resolvedType = fromContainer;
+            if (resolvedType == DeviceType.Generic)
+                resolvedType = DeviceClassifier.InferType(rawName, id);
+
             results.Add(new BatteryDevice
             {
                 Id = $"pnp:{id}",
                 GroupKey = groupKey,
                 Name = cleanName,
-                BatteryPercent = battery.Value,
+                BatteryPercent = battery,
                 IsOnline = true,
-                Type = DeviceClassifier.InferType(rawName, id),
+                Type = resolvedType,
                 Connection = conn,
                 ProviderName = "PnP",
                 LastUpdated = DateTime.Now
@@ -67,6 +99,27 @@ public sealed class PnPBatteryProvider : IBatteryProvider
 
         return results;
     }
+
+    private static DeviceType ClassToDeviceType(string? devClass, string instanceId)
+    {
+        if (string.IsNullOrWhiteSpace(devClass)) return DeviceType.Generic;
+        if (devClass.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) return DeviceType.Keyboard;
+        if (devClass.Equals("Mouse", StringComparison.OrdinalIgnoreCase)) return DeviceType.Mouse;
+        if (devClass.Equals("XboxComposite", StringComparison.OrdinalIgnoreCase) ||
+            instanceId.Contains("IG_", StringComparison.OrdinalIgnoreCase)) return DeviceType.Gamepad;
+        if (devClass.Equals("MEDIA", StringComparison.OrdinalIgnoreCase) ||
+            devClass.Equals("AudioEndpoint", StringComparison.OrdinalIgnoreCase)) return DeviceType.Headphones;
+        return DeviceType.Generic;
+    }
+
+    private static int GetTypePriority(DeviceType t) => t switch
+    {
+        DeviceType.Keyboard => 4,
+        DeviceType.Gamepad => 3,
+        DeviceType.Mouse => 2,
+        DeviceType.Headphones => 1,
+        _ => 0
+    };
 
     private static string[]? GetPresentDeviceIds()
     {

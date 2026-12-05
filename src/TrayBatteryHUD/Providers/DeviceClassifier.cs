@@ -41,7 +41,7 @@ internal static partial class DeviceClassifier
             if (pnpClass.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) return DeviceType.Keyboard;
         }
 
-        string safeName = name ?? string.Empty;
+        string safeName = (name ?? string.Empty).Replace('_', ' ');
         string nameLower = safeName.ToLowerInvariant();
         string full = $"{nameLower} {(instanceId ?? string.Empty).ToLowerInvariant()}";
 
