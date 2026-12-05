@@ -1,8 +1,6 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
-using TrayBatteryHUD.Interop;
+using System.Windows.Media.Animation;
 using TrayBatteryHUD.Models;
 using TrayBatteryHUD.Services;
 
@@ -30,30 +28,30 @@ public partial class SettingsWindow : Window
         LoadFromConfig();
     }
 
-    protected override void OnSourceInitialized(EventArgs e)
+    private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        base.OnSourceInitialized(e);
-        try
-        {
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            int dark = 1;
-            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-        }
-        catch { }
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(180);
+
+        RootCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+        RootScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.95, 1.0, dur) { EasingFunction = ease });
+        RootScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.95, 1.0, dur) { EasingFunction = ease });
+    }
+
+    private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed)
+            DragMove();
     }
 
     private void LoadFromConfig()
     {
         VersionText.Text = $"v{UpdateService.CurrentVersion}";
         var cfg = _configService.Current;
-        foreach (ComboBoxItem item in DockModeCombo.Items)
-        {
-            if (item.Tag?.ToString() == cfg.DockMode.ToString())
-            {
-                DockModeCombo.SelectedItem = item;
-                break;
-            }
-        }
+
+        DockAboveRadio.IsChecked = cfg.DockMode == TrayDockMode.AboveTray;
+        DockLeftRadio.IsChecked = cfg.DockMode == TrayDockMode.LeftOfTray;
+        DockCustomRadio.IsChecked = cfg.DockMode == TrayDockMode.Custom;
 
         PollIntervalBox.Text = cfg.PollIntervalSeconds.ToString();
         LowThresholdBox.Text = cfg.LowBatteryThreshold.ToString();
@@ -67,11 +65,11 @@ public partial class SettingsWindow : Window
     {
         var cfg = _configService.Current;
 
-        if (DockModeCombo.SelectedItem is ComboBoxItem item &&
-            Enum.TryParse<TrayDockMode>(item.Tag?.ToString(), out var mode))
-        {
-            cfg.DockMode = mode;
-        }
+        cfg.DockMode = DockAboveRadio.IsChecked == true
+            ? TrayDockMode.AboveTray
+            : DockCustomRadio.IsChecked == true
+                ? TrayDockMode.Custom
+                : TrayDockMode.LeftOfTray;
 
         if (int.TryParse(PollIntervalBox.Text, out int interval))
             cfg.PollIntervalSeconds = Math.Clamp(interval, 5, 300);
@@ -100,7 +98,7 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            LogService.Write($"Settings update check error: {ex.Message}");
+            LogService.WriteError("SettingsUpdateCheck", ex);
         }
         finally
         {

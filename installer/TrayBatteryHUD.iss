@@ -1,4 +1,4 @@
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 
 [Setup]
 AppId={{8D4F6C2B-9A3E-4E1C-9B27-3F1D6B8E4A10}
@@ -14,8 +14,12 @@ OutputDir=..\release
 OutputBaseFilename=TrayBatteryHUD-Setup-{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dark
+WizardImageFile=assets\wizard-side.bmp
+WizardSmallImageFile=assets\wizard-top.bmp
+SetupIconFile=..\src\TrayBatteryHUD\Assets\app.ico
 DisableProgramGroupPage=yes
+DisableWelcomePage=no
 AppMutex=TrayBatteryHUD_SingleInstance_Mutex
 CloseApplications=force
 CloseApplicationsFilter=*.exe

@@ -167,6 +167,17 @@ public partial class App : System.Windows.Application
 
     private static Icon CreateBatteryTrayIcon()
     {
+        try
+        {
+            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"));
+            if (res?.Stream != null)
+            {
+                using var s = res.Stream;
+                return new Icon(s, 32, 32);
+            }
+        }
+        catch { }
+
         using var bmp = new Bitmap(16, 16);
         using var g = Graphics.FromImage(bmp);
         g.Clear(Color.Transparent);
@@ -225,6 +236,7 @@ public partial class App : System.Windows.Application
         _flyoutWindow.UpdateLayout();
         TrayPositionService.PositionFlyoutAboveCapsule(_flyoutWindow, _capsuleWindow);
         _flyoutWindow.Opacity = 1;
+        _flyoutWindow.PlayOpenAnimation();
 
         IntPtr hwnd = new WindowInteropHelper(_flyoutWindow).Handle;
         if (hwnd != IntPtr.Zero)

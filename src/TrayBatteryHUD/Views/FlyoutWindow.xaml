@@ -12,12 +12,16 @@
         Deactivated="Window_Deactivated"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Border Margin="14"
+    <Border x:Name="FlyoutCard"
+            Margin="14"
             CornerRadius="12"
             Padding="14"
             BorderThickness="1"
             Background="{Binding FlyoutSurfaceBrush}"
             BorderBrush="{Binding BorderBrush}">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="FlyoutSlide" Y="0" />
+        </Border.RenderTransform>
         <Border.Effect>
             <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.32" Color="Black" />
         </Border.Effect>

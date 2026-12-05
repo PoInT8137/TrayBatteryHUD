@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media.Animation;
 using TrayBatteryHUD.Interop;
 using TrayBatteryHUD.Services;
 using TrayBatteryHUD.ViewModels;
@@ -18,6 +19,14 @@ public partial class FlyoutWindow : Window
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = _viewModel;
+    }
+
+    public void PlayOpenAnimation()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(185);
+        FlyoutCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+        FlyoutSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(12, 0, dur) { EasingFunction = ease });
     }
 
     protected override void OnSourceInitialized(EventArgs e)
