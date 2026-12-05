@@ -16,15 +16,8 @@ public sealed class PnPBatteryProvider : IBatteryProvider
     private static List<BatteryDevice> ScanInternal(CancellationToken ct)
     {
         var results = new List<BatteryDevice>();
-
-        if (NativeMethods.CM_Get_Device_ID_List_Size(out uint len, null, NativeMethods.CM_GETIDLIST_FILTER_PRESENT) != NativeMethods.CR_SUCCESS || len == 0)
-            return results;
-
-        var buf = new char[len];
-        if (NativeMethods.CM_Get_Device_ID_List(null, buf, len, NativeMethods.CM_GETIDLIST_FILTER_PRESENT) != NativeMethods.CR_SUCCESS)
-            return results;
-
-        var deviceIds = new string(buf).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        string[]? deviceIds = GetPresentDeviceIds();
+        if (deviceIds == null) return results;
 
         foreach (string id in deviceIds)
         {
@@ -34,17 +27,15 @@ public sealed class PnPBatteryProvider : IBatteryProvider
             if (NativeMethods.CM_Locate_DevNode(out uint devInst, id, NativeMethods.CM_LOCATE_DEVNODE_NORMAL) != NativeMethods.CR_SUCCESS)
                 continue;
 
-            byte? battery = GetByteProperty(devInst, NativeMethods.DEVPKEY_Device_BatteryPercentage);
-            if (battery is null || battery > 100) continue;
+            int? battery = GetBatteryPercentProperty(devInst, NativeMethods.DEVPKEY_Device_BatteryPercentage);
+            if (battery is null or < 0 or > 100) continue;
 
             string rawName = GetStringProperty(devInst, NativeMethods.DEVPKEY_Device_FriendlyName)
                           ?? GetStringProperty(devInst, NativeMethods.DEVPKEY_Device_DeviceDesc)
                           ?? id;
 
-            // Исключаем проводные ИБП и системные батареи
             if (rawName.Contains("UPS", StringComparison.OrdinalIgnoreCase) ||
                 rawName.Contains("ИБП", StringComparison.OrdinalIgnoreCase) ||
-                rawName.Contains("Battery", StringComparison.OrdinalIgnoreCase) && id.StartsWith("ACPI\\", StringComparison.OrdinalIgnoreCase) ||
                 rawName.Contains("Microsoft ACPI", StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -56,7 +47,7 @@ public sealed class PnPBatteryProvider : IBatteryProvider
                     ? ConnectionKind.Bluetooth
                     : ConnectionKind.Radio24G;
 
-            string? groupKey = (containerId.HasValue && containerId.Value != Guid.Empty)
+            string groupKey = (containerId.HasValue && containerId.Value != Guid.Empty)
                 ? containerId.Value.ToString("N")
                 : cleanName.ToLowerInvariant();
 
@@ -77,54 +68,87 @@ public sealed class PnPBatteryProvider : IBatteryProvider
         return results;
     }
 
+    private static string[]? GetPresentDeviceIds()
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (NativeMethods.CM_Get_Device_ID_List_Size(out uint len, null, NativeMethods.CM_GETIDLIST_FILTER_PRESENT) != NativeMethods.CR_SUCCESS || len == 0)
+                return null;
+
+            var buf = new char[len];
+            uint status = NativeMethods.CM_Get_Device_ID_List(null, buf, len, NativeMethods.CM_GETIDLIST_FILTER_PRESENT);
+            if (status == NativeMethods.CR_SUCCESS)
+                return new string(buf).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+            if (status != NativeMethods.CR_BUFFER_SMALL)
+                return null;
+        }
+
+        return null;
+    }
+
     private static bool IsWirelessCandidate(string instanceId)
     {
         if (instanceId.StartsWith("ACPI\\", StringComparison.OrdinalIgnoreCase) ||
             instanceId.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase) ||
             instanceId.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase) ||
-            instanceId.StartsWith("SWD\\PRINTENUM", StringComparison.OrdinalIgnoreCase) ||
-            instanceId.StartsWith("HID\\VID_0D9F", StringComparison.OrdinalIgnoreCase) || // Powercom UPS
-            instanceId.StartsWith("HID\\VID_051D", StringComparison.OrdinalIgnoreCase) || // APC UPS
-            instanceId.StartsWith("HID\\VID_0764", StringComparison.OrdinalIgnoreCase))   // CyberPower UPS
+            instanceId.StartsWith("SWD\\PRINTENUM", StringComparison.OrdinalIgnoreCase))
             return false;
+
+        foreach (int vid in DeviceClassifier.UpsVendorIds)
+        {
+            if (instanceId.Contains($"VID_{vid:X4}", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
 
         return true;
     }
 
-    private static byte? GetByteProperty(uint devInst, NativeMethods.DEVPROPKEY key)
+    private static int? GetBatteryPercentProperty(uint devInst, NativeMethods.DEVPROPKEY key)
     {
         uint size = 0;
-        NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out uint propType, null, ref size, 0);
-        if (size == 0) return null;
+        uint st = NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out uint propType, null, ref size, 0);
+        if (st != NativeMethods.CR_BUFFER_SMALL || size == 0) return null;
 
         var data = new byte[size];
         if (NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out propType, data, ref size, 0) != NativeMethods.CR_SUCCESS)
             return null;
 
-        return data.Length >= 1 ? data[0] : null;
+        if (propType == NativeMethods.DEVPROP_TYPE_BYTE && size >= 1)
+            return data[0] <= 100 ? data[0] : null;
+
+        if (propType == NativeMethods.DEVPROP_TYPE_UINT32 && size >= 4)
+        {
+            uint val = BitConverter.ToUInt32(data, 0);
+            return val <= 100 ? (int)val : null;
+        }
+
+        return null;
     }
 
     private static string? GetStringProperty(uint devInst, NativeMethods.DEVPROPKEY key)
     {
         uint size = 0;
-        NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out uint propType, null, ref size, 0);
-        if (size < 2) return null;
-
-        var data = new byte[size];
-        if (NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out propType, data, ref size, 0) != NativeMethods.CR_SUCCESS)
+        uint st = NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out uint propType, null, ref size, 0);
+        if (st != NativeMethods.CR_BUFFER_SMALL || size < 2 || propType != NativeMethods.DEVPROP_TYPE_STRING)
             return null;
 
-        return Encoding.Unicode.GetString(data).TrimEnd('\0');
+        var data = new byte[size];
+        if (NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out propType, data, ref size, 0) != NativeMethods.CR_SUCCESS || size < 2)
+            return null;
+
+        return Encoding.Unicode.GetString(data, 0, (int)size).TrimEnd('\0');
     }
 
     private static Guid? GetGuidProperty(uint devInst, NativeMethods.DEVPROPKEY key)
     {
         uint size = 0;
-        NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out uint propType, null, ref size, 0);
-        if (size != 16) return null;
+        uint st = NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out uint propType, null, ref size, 0);
+        if (st != NativeMethods.CR_BUFFER_SMALL || size != 16 || propType != NativeMethods.DEVPROP_TYPE_GUID)
+            return null;
 
         var data = new byte[16];
-        if (NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out propType, data, ref size, 0) != NativeMethods.CR_SUCCESS)
+        if (NativeMethods.CM_Get_DevNode_Property(devInst, ref key, out propType, data, ref size, 0) != NativeMethods.CR_SUCCESS || size != 16)
             return null;
 
         return new Guid(data);

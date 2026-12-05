@@ -9,6 +9,11 @@ public sealed class XInputBatteryProvider : IBatteryProvider
 
     public Task<IReadOnlyList<BatteryDevice>> GetDevicesAsync(CancellationToken ct = default)
     {
+        return Task.Run(() => (IReadOnlyList<BatteryDevice>)ScanInternal(ct), ct);
+    }
+
+    private static List<BatteryDevice> ScanInternal(CancellationToken ct)
+    {
         var results = new List<BatteryDevice>();
         for (uint i = 0; i < 4; i++)
         {
@@ -17,8 +22,10 @@ public sealed class XInputBatteryProvider : IBatteryProvider
             {
                 uint res = NativeMethods.XInputGetBatteryInformation(i, NativeMethods.BATTERY_DEVTYPE_GAMEPAD, out var info);
                 if (res != 0) continue;
-                if (info.BatteryType == NativeMethods.BATTERY_TYPE_DISCONNECTED ||
-                    info.BatteryType == NativeMethods.BATTERY_TYPE_WIRED)
+
+                // Принимаем только реальные беспроводные аккумуляторы/батарейки (исключаем DISCONNECTED, WIRED и UNKNOWN 0xFF)
+                if (info.BatteryType != NativeMethods.BATTERY_TYPE_ALKALINE &&
+                    info.BatteryType != NativeMethods.BATTERY_TYPE_NIMH)
                     continue;
 
                 int percent = info.BatteryLevel switch
@@ -39,16 +46,20 @@ public sealed class XInputBatteryProvider : IBatteryProvider
                     IsOnline = true,
                     Type = DeviceType.Gamepad,
                     Connection = ConnectionKind.WirelessOther,
-                    ProviderName = Name,
+                    ProviderName = "XInput",
                     LastUpdated = DateTime.Now
                 });
             }
+            catch (DllNotFoundException)
+            {
+                break;
+            }
             catch
             {
-                // xinput1_4.dll отсутствует или недоступен
+                // Пропускаем отдельный слот
             }
         }
 
-        return Task.FromResult<IReadOnlyList<BatteryDevice>>(results);
+        return results;
     }
 }

@@ -6,14 +6,34 @@ namespace TrayBatteryHUD.Services;
 public static class AutostartService
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ApprovedKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string AppName = "TrayBatteryHUD";
+
+    private static string? CurrentExePath =>
+        Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
 
     public static bool IsEnabled()
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-            return key?.GetValue(AppName) is string val && !string.IsNullOrWhiteSpace(val);
+            using var runKey = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+            if (runKey?.GetValue(AppName) is not string val || string.IsNullOrWhiteSpace(val))
+                return false;
+
+            string? current = CurrentExePath;
+            if (!string.IsNullOrWhiteSpace(current))
+            {
+                string trimmed = val.Trim().Trim('"');
+                if (!string.Equals(trimmed, current, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            // Проверяем, не отключён ли автозапуск пользователем в Диспетчере задач Windows 11
+            using var approvedKey = Registry.CurrentUser.OpenSubKey(ApprovedKeyPath, writable: false);
+            if (approvedKey?.GetValue(AppName) is byte[] bytes && bytes.Length > 0 && bytes[0] != 0x02 && bytes[0] != 0x06)
+                return false;
+
+            return true;
         }
         catch
         {
@@ -21,27 +41,39 @@ public static class AutostartService
         }
     }
 
-    public static void SetEnabled(bool enabled)
+    public static bool SetEnabled(bool enabled)
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
-            if (key == null) return;
+            using var runKey = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
+            if (runKey == null) return false;
 
             if (enabled)
             {
-                string? exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
-                if (!string.IsNullOrWhiteSpace(exePath))
-                    key.SetValue(AppName, $"\"{exePath}\"");
+                string? exePath = CurrentExePath;
+                if (string.IsNullOrWhiteSpace(exePath)) return false;
+
+                runKey.SetValue(AppName, $"\"{exePath}\"");
+
+                // Снимаем возможную блокировку в StartupApproved
+                try
+                {
+                    using var approvedKey = Registry.CurrentUser.OpenSubKey(ApprovedKeyPath, writable: true);
+                    approvedKey?.DeleteValue(AppName, throwOnMissingValue: false);
+                }
+                catch { }
             }
             else
             {
-                key.DeleteValue(AppName, throwOnMissingValue: false);
+                runKey.DeleteValue(AppName, throwOnMissingValue: false);
             }
+
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
-            // Игнорируем ошибку доступа к реестру
+            LogService.Write($"Autostart update error: {ex.Message}");
+            return false;
         }
     }
 }

@@ -12,6 +12,8 @@ public partial class CapsuleWindow : Window
 {
     private readonly MainViewModel _viewModel;
     private readonly ConfigService _configService;
+    private HwndSource? _hwndSource;
+    private uint _taskbarCreatedMsg;
     private System.Windows.Point _dragStart;
     private bool _isDragging;
     private bool _didMove;
@@ -27,6 +29,7 @@ public partial class CapsuleWindow : Window
         DataContext = _viewModel;
 
         SizeChanged += (_, _) => Reposition();
+        LostMouseCapture += (_, _) => _isDragging = false;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -38,8 +41,19 @@ public partial class CapsuleWindow : Window
         long newStyle = exStyle.ToInt64() | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
         NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(newStyle));
 
-        var source = HwndSource.FromHwnd(hwnd);
-        source?.AddHook(WndProc);
+        _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwndSource?.AddHook(WndProc);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _hwndSource?.RemoveHook(WndProc);
+        _hwndSource = null;
+        _deviceChangeCts?.Cancel();
+        _deviceChangeCts?.Dispose();
+        _deviceChangeCts = null;
+        base.OnClosed(e);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -47,14 +61,27 @@ public partial class CapsuleWindow : Window
         if (msg == NativeMethods.WM_DEVICECHANGE)
         {
             _deviceChangeCts?.Cancel();
+            _deviceChangeCts?.Dispose();
             _deviceChangeCts = new CancellationTokenSource();
             var token = _deviceChangeCts.Token;
 
             _ = Task.Delay(900, token).ContinueWith(t =>
             {
                 if (!t.IsCanceled)
-                    Dispatcher.InvokeAsync(() => _viewModel.RefreshDevicesAsync());
+                    Dispatcher.InvokeAsync(async () =>
+                    {
+                        try { await _viewModel.RefreshDevicesAsync(); }
+                        catch (Exception ex) { LogService.Write($"WM_DEVICECHANGE refresh error: {ex.Message}"); }
+                    });
             }, TaskScheduler.Default);
+        }
+        else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                Reposition();
+                EnsureTopMostIfNeeded();
+            });
         }
 
         return IntPtr.Zero;
@@ -102,8 +129,8 @@ public partial class CapsuleWindow : Window
         if (_didMove)
         {
             var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
-            Left += dx / dpi.DpiScaleX;
-            Top += dy / dpi.DpiScaleY;
+            Left += dx / (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0);
+            Top += dy / (dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
             _dragStart = current;
         }
     }

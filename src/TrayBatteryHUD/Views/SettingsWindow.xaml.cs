@@ -1,5 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using TrayBatteryHUD.Interop;
 using TrayBatteryHUD.Models;
 using TrayBatteryHUD.Services;
 
@@ -8,13 +11,35 @@ namespace TrayBatteryHUD.Views;
 public partial class SettingsWindow : Window
 {
     private readonly ConfigService _configService;
+    private readonly Func<Task> _checkUpdatesAction;
+    private readonly Func<Task> _feedbackAction;
     public event EventHandler? SettingsSaved;
 
-    public SettingsWindow(ConfigService configService)
+    public SettingsWindow(ConfigService configService, Func<Task> checkUpdatesAction, Func<Task> feedbackAction)
     {
         InitializeComponent();
         _configService = configService;
+        _checkUpdatesAction = checkUpdatesAction;
+        _feedbackAction = feedbackAction;
+
+        PollIntervalBox.PreviewKeyDown += NumericOnly_PreviewKeyDown;
+        LowThresholdBox.PreviewKeyDown += NumericOnly_PreviewKeyDown;
+        System.Windows.DataObject.AddPastingHandler(PollIntervalBox, NumericOnly_Pasting);
+        System.Windows.DataObject.AddPastingHandler(LowThresholdBox, NumericOnly_Pasting);
+
         LoadFromConfig();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            int dark = 1;
+            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        }
+        catch { }
     }
 
     private void LoadFromConfig()
@@ -58,9 +83,7 @@ public partial class SettingsWindow : Window
         cfg.ShowOfflineRadioDevices = ShowOfflineRadioCheck.IsChecked == true;
         cfg.CheckUpdatesOnStartup = CheckUpdatesCheck.IsChecked == true;
 
-        bool autostart = AutostartCheck.IsChecked == true;
-        cfg.AutostartEnabled = autostart;
-        AutostartService.SetEnabled(autostart);
+        AutostartService.SetEnabled(AutostartCheck.IsChecked == true);
 
         _configService.Save();
         SettingsSaved?.Invoke(this, EventArgs.Empty);
@@ -73,47 +96,41 @@ public partial class SettingsWindow : Window
         CheckUpdateBtn.Content = "Проверка...";
         try
         {
-            var result = await UpdateService.CheckForUpdateAsync();
-            if (result.Status == UpdateCheckStatus.Error)
-            {
-                System.Windows.MessageBox.Show(
-                    $"Не удалось проверить обновления.\nПричина: {result.ErrorMessage}",
-                    "Ошибка проверки обновлений",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-                return;
-            }
-
-            if (result.Status == UpdateCheckStatus.UpToDate || result.Info == null)
-            {
-                System.Windows.MessageBox.Show(
-                    $"У вас установлена актуальная версия ({UpdateService.CurrentVersion}).",
-                    "Обновления",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                return;
-            }
-
-            var info = result.Info;
-            var ans = System.Windows.MessageBox.Show(
-                $"Доступна новая версия {info.LatestVersion} (текущая {UpdateService.CurrentVersion}).\n\nСкачать и установить сейчас?",
-                "Доступно обновление TrayBatteryHUD",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-
-            if (ans == MessageBoxResult.Yes)
-            {
-                CheckUpdateBtn.Content = "Скачивание...";
-                if (await UpdateService.DownloadAndInstallAsync(info))
-                    System.Windows.Application.Current.Shutdown();
-                else
-                    System.Windows.MessageBox.Show("Не удалось скачать обновление.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            await _checkUpdatesAction();
+        }
+        catch (Exception ex)
+        {
+            LogService.Write($"Settings update check error: {ex.Message}");
         }
         finally
         {
-            CheckUpdateBtn.Content = "Проверить обновления";
-            CheckUpdateBtn.IsEnabled = true;
+            if (IsLoaded)
+            {
+                CheckUpdateBtn.Content = "Обновления";
+                CheckUpdateBtn.IsEnabled = true;
+            }
+        }
+    }
+
+    private async void Feedback_Click(object sender, RoutedEventArgs e)
+    {
+        FeedbackBtn.IsEnabled = false;
+        FeedbackBtn.Content = "Сбор логов...";
+        try
+        {
+            await _feedbackAction();
+        }
+        catch (Exception ex)
+        {
+            LogService.WriteError("SettingsFeedback", ex);
+        }
+        finally
+        {
+            if (IsLoaded)
+            {
+                FeedbackBtn.Content = "Фидбек / Баг";
+                FeedbackBtn.IsEnabled = true;
+            }
         }
     }
 
@@ -122,8 +139,24 @@ public partial class SettingsWindow : Window
         Close();
     }
 
-    private void NumericOnly_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+    private void NumericOnly_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        e.Handled = !e.Text.All(char.IsDigit);
+        e.Handled = !e.Text.All(c => c is >= '0' and <= '9');
+    }
+
+    private static void NumericOnly_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Space)
+            e.Handled = true;
+    }
+
+    private static void NumericOnly_Pasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (!e.DataObject.GetDataPresent(typeof(string)) ||
+            e.DataObject.GetData(typeof(string)) is not string text ||
+            !text.All(c => c is >= '0' and <= '9'))
+        {
+            e.CancelCommand();
+        }
     }
 }

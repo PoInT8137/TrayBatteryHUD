@@ -26,7 +26,7 @@
                            VerticalAlignment="Center" />
             </StackPanel>
             <TextBlock x:Name="VersionText"
-                       Text="v1.0.6"
+                       Text=""
                        FontSize="11.5"
                        Foreground="#A1A1AA"
                        HorizontalAlignment="Right"
@@ -78,19 +78,27 @@
 
         <!-- Нижняя панель кнопок -->
         <Grid>
-            <Button x:Name="CheckUpdateBtn"
-                    Content="Проверить обновления"
-                    Style="{StaticResource ModernButtonStyle}"
-                    HorizontalAlignment="Left"
-                    Click="CheckUpdates_Click" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <Button x:Name="CheckUpdateBtn"
+                        Content="Обновления"
+                        ToolTip="Проверить наличие новой версии"
+                        Style="{StaticResource ModernButtonStyle}"
+                        Margin="0,0,8,0"
+                        Click="CheckUpdates_Click" />
+                <Button x:Name="FeedbackBtn"
+                        Content="Фидбек / Баг"
+                        ToolTip="Скопировать логи + диагностику и открыть страницу фидбека"
+                        Style="{StaticResource ModernButtonStyle}"
+                        Click="Feedback_Click" />
+            </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="Отмена"
-                        Width="88"
+                        Width="80"
                         Margin="0,0,8,0"
                         Style="{StaticResource ModernButtonStyle}"
                         Click="Cancel_Click" />
                 <Button Content="Сохранить"
-                        Width="104"
+                        Width="96"
                         Style="{StaticResource AccentButtonStyle}"
                         Click="Save_Click" />
             </StackPanel>

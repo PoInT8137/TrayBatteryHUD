@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using HidSharp;
-using HidSharp.Reports;
 using TrayBatteryHUD.Models;
 
 namespace TrayBatteryHUD.Providers;
@@ -9,7 +9,7 @@ namespace TrayBatteryHUD.Providers;
 /// Провайдер для беспроводных устройств, подключённых по радиоканалу 2.4 ГГц и HID:
 /// 1. Универсальный стандарт HID Battery Strength (UsagePage 0x06 / Usage 0x20)
 /// 2. Compx CX52850 / VGN / ATK / Darmoshark (VID 0x3554)
-/// 3. Logitech HID++ 1.0 и HID++ 2.0 (VID 0x046D)
+/// 3. Logitech HID++ 2.0 и 1.0 (VID 0x046D)
 /// 4. Razer Wireless 90-byte Feature Report (VID 0x1532)
 /// </summary>
 public sealed class HidRadioBatteryProvider : IBatteryProvider
@@ -17,7 +17,7 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
     public string Name => "HID 2.4G";
 
     private const uint UsageBatteryStrength = 0x00060020; // Generic Device Controls -> Battery Strength
-    private static readonly HashSet<int> UpsVendorIds = [0x0D9F, 0x051D, 0x0764, 0x0463, 0x09AE];
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(20);
 
     private readonly ConcurrentDictionary<string, (int Percent, bool Charging, DateTime SeenAt)> _lastKnown = new();
 
@@ -43,52 +43,67 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         foreach (var dev in allHid)
         {
             if (ct.IsCancellationRequested) break;
-            if (UpsVendorIds.Contains(dev.VendorID)) continue;
+            if (DeviceClassifier.UpsVendorIds.Contains(dev.VendorID)) continue;
             var std = TryReadStandardHidBattery(dev);
             if (std != null)
                 results.Add(std);
         }
 
         // 2. Compx CX52850 / VGN / ATK / Darmoshark 2.4G Receiver (VID 0x3554, 17-byte vendor HID)
-        var compxDevices = allHid
+        var compxCandidates = allHid
             .Where(d => d.VendorID == 0x3554 &&
-                        d.GetMaxInputReportLength() == 17 &&
-                        d.GetMaxOutputReportLength() == 17)
-            .GroupBy(d => $"{d.VendorID:X4}:{d.ProductID:X4}");
+                        SafeMaxIn(d) == 17 &&
+                        SafeMaxOut(d) == 17)
+            .ToList();
 
-        foreach (var group in compxDevices)
+        foreach (var dev in compxCandidates)
         {
             if (ct.IsCancellationRequested) break;
-            var parsed = QueryCompx17Byte(group.First());
+            var parsed = QueryCompx17Byte(dev, ct);
             if (parsed != null)
                 results.Add(parsed);
         }
 
-        // 3. Logitech Unifying / Bolt / Lightspeed (VID 0x046D) — HID++ 2.0 и 1.0
-        var logiDevices = allHid
+        // 3. Logitech Unifying / Bolt / Lightspeed (VID 0x046D) — сортируем интерфейсы по убыванию длины (20-байтный HID++ 2.0 первым)
+        var logiGroups = allHid
             .Where(d => d.VendorID == 0x046D &&
-                        d.GetMaxInputReportLength() >= 7 &&
-                        d.GetMaxOutputReportLength() >= 7 &&
+                        SafeMaxIn(d) >= 7 &&
+                        SafeMaxOut(d) >= 7 &&
                         HasUsagePage(d, 0xFF00))
             .GroupBy(d => $"{d.VendorID:X4}:{d.ProductID:X4}");
 
-        foreach (var group in logiDevices)
+        foreach (var group in logiGroups)
         {
             if (ct.IsCancellationRequested) break;
-            results.AddRange(QueryLogitechHidPlusPlus(group.First()));
+            var ordered = group.OrderByDescending(SafeMaxOut).ToList();
+            foreach (var dev in ordered)
+            {
+                var found = QueryLogitechHidPlusPlus(dev, ct).ToList();
+                if (found.Count > 0)
+                {
+                    results.AddRange(found);
+                    break;
+                }
+            }
         }
 
-        // 4. Razer Wireless (VID 0x1532, 90-byte Feature Report)
-        var razerDevices = allHid
-            .Where(d => d.VendorID == 0x1532 && d.GetMaxFeatureReportLength() >= 90)
+        // 4. Razer Wireless (VID 0x1532, Feature Report >= 91 bytes)
+        var razerGroups = allHid
+            .Where(d => d.VendorID == 0x1532 && SafeMaxFeat(d) >= 91)
             .GroupBy(d => $"{d.VendorID:X4}:{d.ProductID:X4}");
 
-        foreach (var group in razerDevices)
+        foreach (var group in razerGroups)
         {
             if (ct.IsCancellationRequested) break;
-            var razer = QueryRazerBattery(group.First());
-            if (razer != null)
-                results.Add(razer);
+            foreach (var dev in group)
+            {
+                var razer = QueryRazerBattery(dev, ct);
+                if (razer != null)
+                {
+                    results.Add(razer);
+                    break;
+                }
+            }
         }
 
         return results;
@@ -98,59 +113,63 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
     {
         try
         {
-            if (dev.GetMaxFeatureReportLength() <= 0) return null;
-            var rd = dev.GetReportDescriptor();
+            int featLen = SafeMaxFeat(dev);
+            if (featLen <= 1) return null;
 
+            var rd = dev.GetReportDescriptor();
             foreach (var report in rd.FeatureReports)
             {
+                int bitOffset = 8; // Пропускаем 1 байт ReportID
                 foreach (var item in report.DataItems)
                 {
-                    if (!item.Usages.GetAllValues().Contains(UsageBatteryStrength))
-                        continue;
-
-                    using var stream = dev.Open();
-                    byte[] buf = new byte[dev.GetMaxFeatureReportLength()];
-                    buf[0] = report.ReportID;
-                    stream.GetFeature(buf);
-
-                    if (item.TryReadValue(buf, 0, 0, out var dataVal))
+                    var usages = item.Usages.GetAllValues().ToList();
+                    int matchIdx = usages.IndexOf(UsageBatteryStrength);
+                    if (matchIdx >= 0)
                     {
-                        int rawVal = dataVal.GetLogicalValue();
-                        int min = item.LogicalMinimum;
-                        int max = item.LogicalMaximum;
-                        int pct = max > min
-                            ? (int)Math.Round((rawVal - min) * 100.0 / (max - min))
-                            : rawVal;
+                        int elemIndex = item.ElementCount > 1 ? Math.Min(matchIdx, item.ElementCount - 1) : 0;
+                        using var stream = dev.Open();
+                        byte[] buf = new byte[featLen];
+                        buf[0] = report.ReportID;
+                        stream.GetFeature(buf);
 
-                        if (pct is >= 0 and <= 100)
+                        if (item.TryReadValue(buf, bitOffset, elemIndex, out var dataVal))
                         {
-                            string rawName = SafeGetProductName(dev) ?? $"HID Device ({dev.VendorID:X4}:{dev.ProductID:X4})";
-                            return new BatteryDevice
+                            int rawVal = dataVal.GetLogicalValue();
+                            int min = item.LogicalMinimum;
+                            int max = item.LogicalMaximum;
+                            int pct = max > min
+                                ? (int)Math.Round((rawVal - min) * 100.0 / (max - min))
+                                : rawVal;
+
+                            if (pct is >= 0 and <= 100)
                             {
-                                Id = $"hidstd:{dev.VendorID:X4}:{dev.ProductID:X4}",
-                                GroupKey = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}",
-                                Name = DeviceClassifier.CleanName(rawName),
-                                BatteryPercent = pct,
-                                IsOnline = true,
-                                Type = DeviceClassifier.InferType(rawName),
-                                Connection = ConnectionKind.Radio24G,
-                                ProviderName = "HID Std",
-                                LastUpdated = DateTime.Now
-                            };
+                                string rawName = SafeGetProductName(dev) ?? $"HID Device ({dev.VendorID:X4}:{dev.ProductID:X4})";
+                                return new BatteryDevice
+                                {
+                                    Id = $"hidstd:{dev.VendorID:X4}:{dev.ProductID:X4}",
+                                    GroupKey = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}",
+                                    Name = DeviceClassifier.CleanName(rawName),
+                                    BatteryPercent = pct,
+                                    IsOnline = true,
+                                    Type = DeviceClassifier.InferType(rawName),
+                                    Connection = ConnectionKind.Radio24G,
+                                    ProviderName = "HID Std",
+                                    LastUpdated = DateTime.Now
+                                };
+                            }
                         }
                     }
+
+                    bitOffset += item.TotalBits;
                 }
             }
         }
-        catch
-        {
-            // Устройство не поддерживает стандартный Feature-репорт батареи
-        }
+        catch { }
 
         return null;
     }
 
-    private BatteryDevice? QueryCompx17Byte(HidDevice dev)
+    private BatteryDevice? QueryCompx17Byte(HidDevice dev, CancellationToken ct)
     {
         string key = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}";
         string rawName = SafeGetProductName(dev) ?? $"2.4G Receiver ({dev.VendorID:X4}:{dev.ProductID:X4})";
@@ -159,8 +178,8 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         try
         {
             using var stream = dev.Open();
-            stream.ReadTimeout = 600;
-            stream.WriteTimeout = 300;
+            stream.ReadTimeout = 200;
+            stream.WriteTimeout = 200;
 
             byte[] req = new byte[17];
             req[0] = 0x08;
@@ -170,36 +189,45 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
             req[16] = (byte)(0x55 - (sum & 0xFF));
 
             stream.Write(req);
+
+            // Читаем в цикле до 600мс, отбрасывая посторонние HID-пакеты
+            var sw = Stopwatch.StartNew();
             byte[] resp = new byte[17];
-            int read = stream.Read(resp, 0, resp.Length);
-
-            if (read >= 10 && resp[0] == 0x08 && resp[1] == 0x04 && resp[2] == 0x00)
+            while (sw.ElapsedMilliseconds < 600 && !ct.IsCancellationRequested)
             {
-                if (resp[5] != 0 && resp[6] <= 100)
-                {
-                    int pct = resp[6];
-                    bool charging = resp[7] != 0;
-                    _lastKnown[key] = (pct, charging, DateTime.Now);
+                int read;
+                try { read = stream.Read(resp, 0, resp.Length); }
+                catch { break; }
 
-                    return new BatteryDevice
+                if (read >= 10 && resp[0] == 0x08 && resp[1] == 0x04)
+                {
+                    if (resp[2] == 0x00 && resp[5] != 0 && resp[6] <= 100)
                     {
-                        Id = key,
-                        GroupKey = key,
-                        Name = cleanName,
-                        BatteryPercent = pct,
-                        IsCharging = charging,
-                        IsOnline = true,
-                        Type = DeviceClassifier.InferType(rawName),
-                        Connection = ConnectionKind.Radio24G,
-                        ProviderName = Name,
-                        LastUpdated = DateTime.Now
-                    };
+                        int pct = resp[6];
+                        bool charging = resp[7] != 0;
+                        _lastKnown[key] = (pct, charging, DateTime.Now);
+
+                        return new BatteryDevice
+                        {
+                            Id = key,
+                            GroupKey = key,
+                            Name = cleanName,
+                            BatteryPercent = pct,
+                            IsCharging = charging,
+                            IsOnline = true,
+                            Type = DeviceClassifier.InferType(rawName),
+                            Connection = ConnectionKind.Radio24G,
+                            ProviderName = Name,
+                            LastUpdated = DateTime.Now
+                        };
+                    }
+                    break;
                 }
             }
         }
         catch { }
 
-        if (_lastKnown.TryGetValue(key, out var cached))
+        if (_lastKnown.TryGetValue(key, out var cached) && (DateTime.Now - cached.SeenAt) <= CacheTtl)
         {
             return new BatteryDevice
             {
@@ -231,45 +259,45 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         };
     }
 
-    private IEnumerable<BatteryDevice> QueryLogitechHidPlusPlus(HidDevice dev)
+    private IEnumerable<BatteryDevice> QueryLogitechHidPlusPlus(HidDevice dev, CancellationToken ct)
     {
         var found = new List<BatteryDevice>();
         try
         {
-            int outLen = dev.GetMaxOutputReportLength();
-            int inLen = dev.GetMaxInputReportLength();
+            int outLen = SafeMaxOut(dev);
+            int inLen = SafeMaxIn(dev);
             if (outLen < 7 || inLen < 7) return found;
 
             using var stream = dev.Open();
-            stream.ReadTimeout = 150;
-            stream.WriteTimeout = 150;
+            stream.ReadTimeout = 120;
+            stream.WriteTimeout = 120;
 
             string rawName = SafeGetProductName(dev) ?? "Logitech Wireless";
             string cleanName = DeviceClassifier.CleanName(rawName);
-            byte[] slots = [1, 2, 3, 4, 5, 6, 0xFF];
+            byte[] slots = [1, 2, 3, 4, 5, 6];
 
             foreach (byte devIndex in slots)
             {
+                if (ct.IsCancellationRequested) break;
                 string key = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:{devIndex}";
                 BatteryDevice? parsed = null;
 
-                // Пробуем HID++ 2.0 (Unified Battery 0x1004, затем Battery Status 0x1000) если поддерживается 20-byte report
                 if (outLen >= 20 && inLen >= 20)
-                {
-                    parsed = TryLogitechHid20(stream, devIndex, key, cleanName, rawName);
-                }
+                    parsed = TryLogitechHid20(stream, devIndex, key, cleanName, rawName, ct);
 
-                // Fallback на HID++ 1.0 Register 0x07
-                if (parsed == null && devIndex != 0xFF)
-                {
-                    parsed = TryLogitechHid10(stream, devIndex, inLen, key, cleanName, rawName);
-                }
+                if (parsed == null && outLen == 7)
+                    parsed = TryLogitechHid10(stream, devIndex, inLen, key, cleanName, rawName, ct);
 
                 if (parsed != null)
-                {
-                    _lastKnown[key] = (parsed.BatteryPercent ?? 0, parsed.IsCharging, DateTime.Now);
                     found.Add(parsed);
-                }
+            }
+
+            // Если на слотах 1..6 ничего не найдено (прямое подключение / Lightspeed 0xFF), пробуем 0xFF
+            if (found.Count == 0 && outLen >= 20 && inLen >= 20 && !ct.IsCancellationRequested)
+            {
+                string key = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}:FF";
+                var direct = TryLogitechHid20(stream, 0xFF, key, cleanName, rawName, ct);
+                if (direct != null) found.Add(direct);
             }
         }
         catch { }
@@ -277,61 +305,71 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         return found;
     }
 
-    private static BatteryDevice? TryLogitechHid20(HidStream stream, byte devIndex, string key, string cleanName, string rawName)
+    private static BatteryDevice? TryLogitechHid20(HidStream stream, byte devIndex, string key, string cleanName, string rawName, CancellationToken ct)
     {
-        // Получаем индекс фичи через IRoot (0x0000), функция 0x00 (GetFeature)
+        const byte swId = 0x0A;
         ushort[] batteryFeatures = [0x1004, 0x1000];
+
         foreach (ushort featId in batteryFeatures)
         {
+            if (ct.IsCancellationRequested) break;
             try
             {
                 byte[] rootReq = new byte[20];
-                rootReq[0] = 0x11; // Long HID++ 2.0 report
+                rootReq[0] = 0x11;
                 rootReq[1] = devIndex;
-                rootReq[2] = 0x00; // IRoot feature index
-                rootReq[3] = 0x0A; // GetFeature + SW ID 0x0A
+                rootReq[2] = 0x00; // IRoot
+                rootReq[3] = swId; // Function 0x00 + SW ID
                 rootReq[4] = (byte)(featId >> 8);
                 rootReq[5] = (byte)(featId & 0xFF);
                 stream.Write(rootReq);
 
-                byte[] rootResp = new byte[20];
-                int r = stream.Read(rootResp, 0, 20);
-                if (r < 7 || rootResp[0] != 0x11 || rootResp[1] != devIndex || rootResp[2] == 0xFF)
-                    continue;
+                byte[]? rootResp = ReadMatchingHidPlusPlus(stream, 20, devIndex, 0x00, swId, ct);
+                if (rootResp == null || rootResp[4] == 0) continue;
 
                 byte featIndex = rootResp[4];
-                if (featIndex == 0) continue;
+                byte funcByte = featId == 0x1004 ? (byte)(0x10 | swId) : swId;
 
-                // Функция 0x00 (или 0x01 для 0x1004 GetStatus) -> запрашиваем статус батареи
                 byte[] batReq = new byte[20];
                 batReq[0] = 0x11;
                 batReq[1] = devIndex;
                 batReq[2] = featIndex;
-                batReq[3] = featId == 0x1004 ? (byte)0x1A : (byte)0x0A;
+                batReq[3] = funcByte;
                 stream.Write(batReq);
 
-                byte[] batResp = new byte[20];
-                int br = stream.Read(batResp, 0, 20);
-                if (br >= 7 && batResp[0] == 0x11 && batResp[1] == devIndex && batResp[2] == featIndex)
+                byte[]? batResp = ReadMatchingHidPlusPlus(stream, 20, devIndex, featIndex, swId, ct);
+                if (batResp == null) continue;
+
+                int pct = batResp[4];
+                // Для 0x1004, если точный процент = 0, используем битовую маску уровня из batResp[5]
+                if (featId == 0x1004 && pct == 0 && batResp[5] != 0)
                 {
-                    int pct = batResp[4];
-                    if (pct is >= 0 and <= 100)
+                    byte mask = batResp[5];
+                    pct = (mask & 0x08) != 0 ? 100
+                        : (mask & 0x04) != 0 ? 60
+                        : (mask & 0x02) != 0 ? 25
+                        : 5;
+                }
+
+                if (pct is >= 0 and <= 100)
+                {
+                    bool charging = featId == 0x1004
+                        ? (batResp[6] is 1 or 2)
+                        : (batResp[6] is 1 or 2 or 4);
+
+                    return new BatteryDevice
                     {
-                        bool charging = featId == 0x1004 ? (batResp[6] is 1 or 2) : (batResp[6] == 1);
-                        return new BatteryDevice
-                        {
-                            Id = key,
-                            GroupKey = key,
-                            Name = devIndex is 1 or 0xFF ? cleanName : $"{cleanName} #{devIndex}",
-                            BatteryPercent = pct,
-                            IsCharging = charging,
-                            IsOnline = true,
-                            Type = DeviceClassifier.InferType(rawName),
-                            Connection = ConnectionKind.Radio24G,
-                            ProviderName = "HID++ 2.0",
-                            LastUpdated = DateTime.Now
-                        };
-                    }
+                        Id = key,
+                        GroupKey = key,
+                        Name = devIndex is 1 or 0xFF ? cleanName : $"{cleanName} #{devIndex}",
+                        BatteryPercent = pct,
+                        IsCharging = charging,
+                        IsOnline = true,
+                        Type = DeviceClassifier.InferType(rawName),
+                        Connection = ConnectionKind.Radio24G,
+                        ProviderName = "HID++ 2.0",
+                        LastUpdated = DateTime.Now
+                    };
                 }
             }
             catch { }
@@ -340,7 +378,25 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         return null;
     }
 
-    private static BatteryDevice? TryLogitechHid10(HidStream stream, byte devIndex, int inLen, string key, string cleanName, string rawName)
+    private static byte[]? ReadMatchingHidPlusPlus(HidStream stream, int len, byte devIndex, byte featIndex, byte swId, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        byte[] buf = new byte[len];
+        while (sw.ElapsedMilliseconds < 250 && !ct.IsCancellationRequested)
+        {
+            int r;
+            try { r = stream.Read(buf, 0, len); }
+            catch { return null; }
+
+            if (r < 7 || buf[1] != devIndex) continue;
+            if (buf[2] == 0xFF || buf[2] == 0x8F) return null; // HID++ Error response
+            if (buf[0] == 0x11 && buf[2] == featIndex && (buf[3] & 0x0F) == swId)
+                return buf;
+        }
+        return null;
+    }
+
+    private static BatteryDevice? TryLogitechHid10(HidStream stream, byte devIndex, int inLen, string key, string cleanName, string rawName, CancellationToken ct)
     {
         try
         {
@@ -351,19 +407,38 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
             req[3] = 0x07; // Battery status
             stream.Write(req);
 
+            var sw = Stopwatch.StartNew();
             byte[] resp = new byte[Math.Max(7, inLen)];
-            int read = stream.Read(resp, 0, resp.Length);
-            if (read >= 7 && resp[0] == 0x10 && resp[1] == devIndex && resp[2] == 0x81 && resp[3] == 0x07)
+            while (sw.ElapsedMilliseconds < 200 && !ct.IsCancellationRequested)
             {
-                int level = resp[4];
-                if (level is >= 0 and <= 100)
+                int read;
+                try { read = stream.Read(resp, 0, resp.Length); }
+                catch { break; }
+
+                if (read < 7 || resp[1] != devIndex) continue;
+                if (resp[2] == 0x8F) return null; // Error
+                if (resp[0] == 0x10 && resp[2] == 0x81 && resp[3] == 0x07)
                 {
+                    // По спецификации HID++ 1.0 регистр 0x07 возвращает дискретные уровни: 1, 3, 5, 7
+                    int level = resp[4] switch
+                    {
+                        <= 1 => 5,
+                        <= 3 => 25,
+                        <= 5 => 60,
+                        <= 7 => 100,
+                        <= 100 => resp[4],
+                        _ => -1
+                    };
+                    if (level < 0) return null;
+
+                    bool charging = resp[5] is 0x20 or 0x21 or 0x22 or 0x25;
                     return new BatteryDevice
                     {
                         Id = key,
                         GroupKey = key,
                         Name = devIndex == 1 ? cleanName : $"{cleanName} #{devIndex}",
                         BatteryPercent = level,
+                        IsCharging = charging,
                         IsOnline = true,
                         Type = DeviceClassifier.InferType(rawName),
                         Connection = ConnectionKind.Radio24G,
@@ -378,47 +453,59 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
         return null;
     }
 
-    private static BatteryDevice? QueryRazerBattery(HidDevice dev)
+    private static BatteryDevice? QueryRazerBattery(HidDevice dev, CancellationToken ct)
     {
         try
         {
+            int featLen = SafeMaxFeat(dev);
+            if (featLen < 91) return null;
+
             using var stream = dev.Open();
-            byte[] req = new byte[91]; // ReportID 0x00 + 90 bytes Razer packet
-            req[0] = 0x00;
-            req[1] = 0x00; // Status
-            req[2] = 0x1F; // Transaction ID
-            req[6] = 0x02; // Data size
-            req[7] = 0x07; // Command class: Power
-            req[8] = 0x80; // Command ID: Get battery level
+            byte[] txIds = [0x1F, 0x3F, 0xFF];
 
-            byte crc = 0;
-            for (int i = 3; i <= 88; i++) crc ^= req[i];
-            req[89] = crc;
-
-            stream.SetFeature(req);
-            Thread.Sleep(50);
-
-            byte[] resp = new byte[91];
-            stream.GetFeature(resp);
-
-            if (resp[1] == 0x02 && resp[7] == 0x07 && resp[8] == 0x80)
+            foreach (byte txId in txIds)
             {
-                int pct = (int)Math.Round(resp[10] * 100.0 / 255.0);
-                if (pct is >= 0 and <= 100)
+                if (ct.IsCancellationRequested) break;
+                byte[] req = new byte[featLen];
+                req[0] = 0x00; // ReportID
+                req[1] = 0x00; // Status
+                req[2] = txId; // Transaction ID
+                req[6] = 0x02; // Data size
+                req[7] = 0x07; // Command class: Power
+                req[8] = 0x80; // Command ID: Get battery level
+
+                byte crc = 0;
+                for (int i = 3; i <= 88; i++) crc ^= req[i];
+                req[89] = crc;
+
+                stream.SetFeature(req);
+                if (ct.WaitHandle.WaitOne(40)) break;
+
+                byte[] resp = new byte[featLen];
+                stream.GetFeature(resp);
+
+                byte respCrc = 0;
+                for (int i = 3; i <= 88; i++) respCrc ^= resp[i];
+
+                if (resp[1] == 0x02 && resp[2] == txId && resp[7] == 0x07 && resp[8] == 0x80 && resp[89] == respCrc)
                 {
-                    string rawName = SafeGetProductName(dev) ?? "Razer Wireless";
-                    return new BatteryDevice
+                    int pct = (int)Math.Round(resp[10] * 100.0 / 255.0);
+                    if (pct is >= 0 and <= 100)
                     {
-                        Id = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}",
-                        GroupKey = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}",
-                        Name = DeviceClassifier.CleanName(rawName),
-                        BatteryPercent = pct,
-                        IsOnline = true,
-                        Type = DeviceClassifier.InferType(rawName),
-                        Connection = ConnectionKind.Radio24G,
-                        ProviderName = "Razer HID",
-                        LastUpdated = DateTime.Now
-                    };
+                        string rawName = SafeGetProductName(dev) ?? "Razer Wireless";
+                        return new BatteryDevice
+                        {
+                            Id = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}",
+                            GroupKey = $"hid:{dev.VendorID:X4}:{dev.ProductID:X4}",
+                            Name = DeviceClassifier.CleanName(rawName),
+                            BatteryPercent = pct,
+                            IsOnline = true,
+                            Type = DeviceClassifier.InferType(rawName),
+                            Connection = ConnectionKind.Radio24G,
+                            ProviderName = "Razer HID",
+                            LastUpdated = DateTime.Now
+                        };
+                    }
                 }
             }
         }
@@ -426,6 +513,10 @@ public sealed class HidRadioBatteryProvider : IBatteryProvider
 
         return null;
     }
+
+    private static int SafeMaxIn(HidDevice d) { try { return d.GetMaxInputReportLength(); } catch { return 0; } }
+    private static int SafeMaxOut(HidDevice d) { try { return d.GetMaxOutputReportLength(); } catch { return 0; } }
+    private static int SafeMaxFeat(HidDevice d) { try { return d.GetMaxFeatureReportLength(); } catch { return 0; } }
 
     private static bool HasUsagePage(HidDevice dev, ushort usagePage)
     {

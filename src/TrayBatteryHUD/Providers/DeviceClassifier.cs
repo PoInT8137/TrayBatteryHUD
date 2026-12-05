@@ -5,37 +5,50 @@ namespace TrayBatteryHUD.Providers;
 
 internal static partial class DeviceClassifier
 {
+    public static readonly HashSet<int> UpsVendorIds = [0x0D9F, 0x051D, 0x0764, 0x0463, 0x09AE];
+
     [GeneratedRegex(@"\s+(Hands-Free(\s+AG)?|Avrcp\s+Transport|Stereo|Audio\s+Gateway|2\.4G\s+Receiver|Wireless\s+Receiver)$", RegexOptions.IgnoreCase)]
     private static partial Regex SuffixRegex();
 
     [GeneratedRegex(@"^LE-", RegexOptions.IgnoreCase)]
     private static partial Regex LePrefixRegex();
 
+    [GeneratedRegex(@"\bBT\b", RegexOptions.IgnoreCase)]
+    private static partial Regex BtWordRegex();
+
     public static string CleanName(string rawName)
     {
         if (string.IsNullOrWhiteSpace(rawName))
             return "Беспроводное устройство";
 
-        string cleaned = SuffixRegex().Replace(rawName.Trim(), "").Trim();
+        string cleaned = rawName.Trim().Replace('_', ' ');
+        cleaned = SuffixRegex().Replace(cleaned, "").Trim();
         cleaned = LePrefixRegex().Replace(cleaned, "").Trim();
-        cleaned = cleaned.Replace('_', ' ').Trim();
         return string.IsNullOrWhiteSpace(cleaned) ? rawName.Trim() : cleaned;
     }
 
     public static DeviceType InferType(string name, string? instanceId = null)
     {
-        string s = $"{name} {instanceId}".ToLowerInvariant();
+        string nameLower = (name ?? string.Empty).ToLowerInvariant();
+        string full = $"{nameLower} {(instanceId ?? string.Empty).ToLowerInvariant()}";
 
-        if (s.Contains("mouse") || s.Contains("мышь") || s.Contains("vgn") || s.Contains("dragonfly") || s.Contains("superlight") || s.Contains("deathadder") || s.Contains("viper"))
+        if (full.Contains("mouse") || nameLower.Contains("мышь") || nameLower.Contains("vgn") ||
+            nameLower.Contains("dragonfly") || nameLower.Contains("superlight") ||
+            nameLower.Contains("deathadder") || nameLower.Contains("viper") || nameLower.Contains("mx master"))
             return DeviceType.Mouse;
 
-        if (s.Contains("keyboard") || s.Contains("клавиатур") || s.Contains("wakizashi") || s.Contains("keychron") || s.Contains("kbd"))
+        if (full.Contains("keyboard") || nameLower.Contains("клавиатур") || nameLower.Contains("wakizashi") ||
+            nameLower.Contains("keychron") || full.Contains("kbd"))
             return DeviceType.Keyboard;
 
-        if (s.Contains("gamepad") || s.Contains("controller") || s.Contains("xbox") || s.Contains("dualsense") || s.Contains("dualshock") || s.Contains("xinput"))
+        if (full.Contains("gamepad") || full.Contains("controller") || full.Contains("xbox") ||
+            nameLower.Contains("dualsense") || nameLower.Contains("dualshock") || full.Contains("xinput"))
             return DeviceType.Gamepad;
 
-        if (s.Contains("head") || s.Contains("buds") || s.Contains("pods") || s.Contains("audio") || s.Contains("bt") || s.Contains("hands-free") || s.Contains("350bt") || s.Contains("sony wh") || s.Contains("sennheiser") || s.Contains("jbl"))
+        if (nameLower.Contains("head") || nameLower.Contains("buds") || nameLower.Contains("pods") ||
+            nameLower.Contains("audio") || nameLower.Contains("hands-free") || nameLower.Contains("350bt") ||
+            nameLower.Contains("sony wh") || nameLower.Contains("sennheiser") || nameLower.Contains("jbl") ||
+            BtWordRegex().IsMatch(name ?? string.Empty))
             return DeviceType.Headphones;
 
         return DeviceType.Generic;

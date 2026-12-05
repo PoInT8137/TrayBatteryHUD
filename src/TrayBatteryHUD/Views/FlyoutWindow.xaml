@@ -6,18 +6,20 @@
         Background="Transparent"
         ShowInTaskbar="False"
         Topmost="True"
-        Width="320"
+        Width="348"
         SizeToContent="Height"
         ResizeMode="NoResize"
-        Deactivated="Window_Deactivated">
+        Deactivated="Window_Deactivated"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Border CornerRadius="12"
+    <Border Margin="14"
+            CornerRadius="12"
             Padding="14"
             BorderThickness="1"
             Background="{Binding FlyoutSurfaceBrush}"
             BorderBrush="{Binding BorderBrush}">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.35" Color="Black" />
+            <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.32" Color="Black" />
         </Border.Effect>
 
         <StackPanel>
@@ -47,66 +49,68 @@
                 </StackPanel>
             </Grid>
 
-            <ItemsControl ItemsSource="{Binding Devices}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border CornerRadius="10"
-                                Padding="11,9"
-                                Margin="0,0,0,6"
-                                BorderThickness="1"
-                                BorderBrush="{Binding DataContext.BorderBrush, RelativeSource={RelativeSource AncestorType=Window}}"
-                                Background="{Binding DataContext.CardBrush, RelativeSource={RelativeSource AncestorType=Window}}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+            <ScrollViewer MaxHeight="380" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Devices}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border CornerRadius="10"
+                                    Padding="11,9"
+                                    Margin="0,0,0,6"
+                                    BorderThickness="1"
+                                    BorderBrush="{Binding DataContext.BorderBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    Background="{Binding DataContext.CardBrush, RelativeSource={RelativeSource AncestorType=Window}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="{Binding IconGlyph}"
-                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                           FontSize="19"
-                                           Foreground="{Binding AccentBrush}"
-                                           VerticalAlignment="Center"
-                                           Margin="0,0,11,0" />
+                                    <TextBlock Text="{Binding IconGlyph}"
+                                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                               FontSize="19"
+                                               Foreground="{Binding AccentBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,11,0" />
 
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}"
-                                               FontFamily="Segoe UI Variable, Segoe UI"
-                                               FontSize="13"
-                                               FontWeight="SemiBold"
-                                               Foreground="{Binding DataContext.PrimaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <ProgressBar Value="{Binding PercentValue, Mode=OneWay}"
-                                                 Maximum="100"
-                                                 Height="4"
-                                                 Margin="0,5,0,4"
-                                                 Style="{StaticResource RoundedProgressBarStyle}"
-                                                 Foreground="{Binding BarBrush}"
-                                                 Background="{Binding DataContext.TrackBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    <TextBlock Text="{Binding ConnectionText}"
-                                               FontFamily="Segoe UI Variable, Segoe UI"
-                                               FontSize="11"
-                                               Foreground="{Binding DataContext.SecondaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    <TextBlock Text="{Binding UpdatedText}"
-                                               FontFamily="Segoe UI Variable, Segoe UI"
-                                               FontSize="10.5"
-                                               Foreground="{Binding DataContext.SecondaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                </StackPanel>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontFamily="Segoe UI Variable, Segoe UI"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{Binding DataContext.PrimaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <ProgressBar Value="{Binding PercentValue, Mode=OneWay}"
+                                                     Maximum="100"
+                                                     Height="4"
+                                                     Margin="0,5,0,4"
+                                                     Style="{StaticResource RoundedProgressBarStyle}"
+                                                     Foreground="{Binding BarBrush}"
+                                                     Background="{Binding DataContext.TrackBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        <TextBlock Text="{Binding ConnectionText}"
+                                                   FontFamily="Segoe UI Variable, Segoe UI"
+                                                   FontSize="11"
+                                                   Foreground="{Binding DataContext.SecondaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        <TextBlock Text="{Binding UpdatedText}"
+                                                   FontFamily="Segoe UI Variable, Segoe UI"
+                                                   FontSize="10.5"
+                                                   Foreground="{Binding DataContext.SecondaryTextBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    </StackPanel>
 
-                                <TextBlock Grid.Column="2"
-                                           Text="{Binding PercentText}"
-                                           FontFamily="Segoe UI Variable, Segoe UI"
-                                           FontSize="15"
-                                           FontWeight="Bold"
-                                           Foreground="{Binding AccentBrush}"
-                                           VerticalAlignment="Center"
-                                           Margin="10,0,0,0" />
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding PercentText}"
+                                               FontFamily="Segoe UI Variable, Segoe UI"
+                                               FontSize="15"
+                                               FontWeight="Bold"
+                                               Foreground="{Binding AccentBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
 
             <TextBlock Text="Беспроводные устройства не найдены. Убедитесь, что Bluetooth или радио-донгл активны."
                        TextWrapping="Wrap"
